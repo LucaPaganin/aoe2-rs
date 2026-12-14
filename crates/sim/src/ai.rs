@@ -1,0 +1,347 @@
+//! A simple scripted opponent. It reads the world and issues ordinary
+//! [`Command`]s, exactly like the human player does.
+
+use crate::data::{BuildingKind, ResourceKind, UnitKind};
+use crate::math::{Rect, TilePos, Vec2};
+use crate::world::{
+    Command, Entity, Order, PlayerId, World, MAX_QUEUE, POP_LIMIT, TICKS_PER_SECOND,
+};
+use crate::EntityId;
+
+const THINK_EVERY: u64 = (TICKS_PER_SECOND / 2) as u64;
+const MAX_WORKERS: usize = 22;
+
+pub struct AiController {
+    pub player: PlayerId,
+    next_think: u64,
+    wave_size: usize,
+    next_military: usize,
+}
+
+impl AiController {
+    pub fn new(player: PlayerId) -> Self {
+        Self {
+            player,
+            next_think: 0,
+            wave_size: 5,
+            next_military: 0,
+        }
+    }
+
+    /// Call once per simulation tick.
+    pub fn update(&mut self, world: &mut World) {
+        if world.tick < self.next_think || world.players[self.player as usize].defeated {
+            return;
+        }
+        self.next_think = world.tick + THINK_EVERY;
+        for cmd in self.think(world) {
+            let _ = world.issue(self.player, cmd);
+        }
+    }
+
+    fn think(&mut self, w: &World) -> Vec<Command> {
+        let me = self.player;
+        let mut stock = w.players[me as usize].stock;
+        let mut cmds = Vec::new();
+
+        let mine: Vec<&Entity> = w
+            .entities
+            .values()
+            .filter(|e| e.owner == Some(me))
+            .collect();
+        let workers: Vec<&Entity> = mine
+            .iter()
+            .copied()
+            .filter(|e| e.unit_kind() == Some(UnitKind::Worker))
+            .collect();
+        let army: Vec<&Entity> = mine
+            .iter()
+            .copied()
+            .filter(|e| e.unit_kind().is_some_and(|k| k.is_military()))
+            .collect();
+        let count = |k: BuildingKind| mine.iter().filter(|e| e.building_kind() == Some(k)).count();
+        let pending = |k: BuildingKind| {
+            mine.iter()
+                .filter(|e| e.building_kind() == Some(k) && !e.is_complete())
+                .count()
+        };
+        let Some(home) = mine
+            .iter()
+            .find(|e| e.building_kind() == Some(BuildingKind::TownHall))
+            .map(|e| e.pos)
+            .or_else(|| mine.first().map(|e| e.pos))
+        else {
+            return cmds;
+        };
+
+        let mut busy: Vec<EntityId> = Vec::new();
+        let take_builder = |busy: &mut Vec<EntityId>| -> Option<EntityId> {
+            // Prefer a worker that is not in the middle of building.
+            let w = workers
+                .iter()
+                .filter(|e| !busy.contains(&e.id) && !matches!(e.order, Order::Build { .. }))
+                .min_by(|a, b| a.pos.distance(home).total_cmp(&b.pos.distance(home)))?;
+            busy.push(w.id);
+            Some(w.id)
+        };
+
+        let try_build = |kind: BuildingKind,
+                         near: Vec2,
+                         margin: i32,
+                         stock: &mut crate::data::Stock,
+                         busy: &mut Vec<EntityId>,
+                         cmds: &mut Vec<Command>| {
+            let cost = kind.stats().cost;
+            if !stock.covers(&cost) {
+                return;
+            }
+            let Some(tile) = find_spot(w, kind, near, margin) else {
+                return;
+            };
+            let Some(builder) = take_builder(busy) else {
+                return;
+            };
+            stock.pay(&cost);
+            cmds.push(Command::Build {
+                units: vec![builder],
+                kind,
+                tile,
+            });
+        };
+
+        // Economy buildings.
+        let pop_used = w.pop_used(me);
+        let pop_cap = w.pop_cap(me);
+        if pop_cap < POP_LIMIT && pop_used + 3 >= pop_cap && pending(BuildingKind::House) == 0 {
+            try_build(
+                BuildingKind::House,
+                home,
+                1,
+                &mut stock,
+                &mut busy,
+                &mut cmds,
+            );
+        }
+        if workers.len() >= 5 && count(BuildingKind::LumberCamp) == 0 {
+            if let Some(tree) = w.find_node(ResourceKind::Wood, home, 40.0, None) {
+                try_build(
+                    BuildingKind::LumberCamp,
+                    w.entities[&tree].pos,
+                    0,
+                    &mut stock,
+                    &mut busy,
+                    &mut cmds,
+                );
+            }
+        }
+        if workers.len() >= 10 && count(BuildingKind::Barracks) == 0 {
+            try_build(
+                BuildingKind::Barracks,
+                home,
+                1,
+                &mut stock,
+                &mut busy,
+                &mut cmds,
+            );
+        }
+        if workers.len() >= 12 && count(BuildingKind::MiningCamp) == 0 {
+            if let Some(gold) = w.find_node(ResourceKind::Gold, home, 40.0, None) {
+                try_build(
+                    BuildingKind::MiningCamp,
+                    w.entities[&gold].pos,
+                    0,
+                    &mut stock,
+                    &mut busy,
+                    &mut cmds,
+                );
+            }
+        }
+        if workers.len() >= 18 && count(BuildingKind::Barracks) == 1 && stock.wood >= 300 {
+            try_build(
+                BuildingKind::Barracks,
+                home,
+                1,
+                &mut stock,
+                &mut busy,
+                &mut cmds,
+            );
+        }
+
+        // Farms once wild food near home is gone.
+        let wild_food_near = w.find_node(ResourceKind::Food, home, 18.0, None).is_some();
+        let food_workers = workers
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e.order,
+                    Order::Gather {
+                        resource: ResourceKind::Food,
+                        ..
+                    }
+                )
+            })
+            .count();
+        let want_food = (workers.len() as f32 * 0.45).ceil() as usize;
+        if !wild_food_near
+            && food_workers < want_food
+            && pending(BuildingKind::Farm) < 3
+            && w.find_free_farm(me, home, 30.0).is_none()
+        {
+            try_build(
+                BuildingKind::Farm,
+                home,
+                1,
+                &mut stock,
+                &mut busy,
+                &mut cmds,
+            );
+        }
+
+        // Training.
+        for b in mine.iter().filter(|e| e.is_complete()) {
+            match b.building_kind() {
+                Some(BuildingKind::TownHall)
+                    if workers.len() < MAX_WORKERS && b.queue.is_empty() =>
+                {
+                    if stock.pay(&UnitKind::Worker.stats().cost) {
+                        cmds.push(Command::Train {
+                            building: b.id,
+                            unit: UnitKind::Worker,
+                        });
+                    }
+                }
+                Some(BuildingKind::Barracks) if b.queue.len() < 2.min(MAX_QUEUE) => {
+                    let unit = if self.next_military % 3 == 2 {
+                        UnitKind::Archer
+                    } else {
+                        UnitKind::Soldier
+                    };
+                    if stock.pay(&unit.stats().cost) {
+                        self.next_military += 1;
+                        cmds.push(Command::Train {
+                            building: b.id,
+                            unit,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Put idle workers to work where we are shortest.
+        let has_barracks = count(BuildingKind::Barracks) > 0;
+        let shares: [(ResourceKind, f32); 3] = if has_barracks || workers.len() >= 10 {
+            [
+                (ResourceKind::Food, 0.45),
+                (ResourceKind::Wood, 0.30),
+                (ResourceKind::Gold, 0.25),
+            ]
+        } else {
+            [
+                (ResourceKind::Food, 0.55),
+                (ResourceKind::Wood, 0.45),
+                (ResourceKind::Gold, 0.0),
+            ]
+        };
+        let assigned = |r: ResourceKind| {
+            workers
+                .iter()
+                .filter(|e| matches!(e.order, Order::Gather { resource, .. } if resource == r))
+                .count() as f32
+        };
+        let mut counts: Vec<f32> = shares.iter().map(|(r, _)| assigned(*r)).collect();
+        let total = workers.len() as f32;
+        for wk in workers
+            .iter()
+            .filter(|e| e.order == Order::Idle && !busy.contains(&e.id))
+        {
+            let mut order: Vec<usize> = (0..shares.len()).collect();
+            order.sort_by(|&a, &b| {
+                let da = shares[a].1 * total - counts[a];
+                let db = shares[b].1 * total - counts[b];
+                db.total_cmp(&da)
+            });
+            for i in order {
+                let r = shares[i].0;
+                let farm = if r == ResourceKind::Food {
+                    w.find_free_farm(me, wk.pos, 30.0)
+                } else {
+                    None
+                };
+                if let Some(node) = farm.or_else(|| w.find_node(r, wk.pos, 45.0, None)) {
+                    counts[i] += 1.0;
+                    cmds.push(Command::Gather {
+                        units: vec![wk.id],
+                        node,
+                    });
+                    break;
+                }
+            }
+        }
+
+        // Attack when the idle army is large enough.
+        let idle_army: Vec<EntityId> = army
+            .iter()
+            .filter(|e| matches!(e.order, Order::Idle))
+            .map(|e| e.id)
+            .collect();
+        if idle_army.len() >= self.wave_size {
+            if let Some(target) = enemy_target(w, me, home) {
+                cmds.push(Command::AttackMove {
+                    units: idle_army,
+                    target,
+                });
+                self.wave_size = (self.wave_size + 2).min(20);
+            }
+        }
+
+        cmds
+    }
+}
+
+/// The nearest enemy town hall (or any enemy entity) to attack.
+fn enemy_target(w: &World, me: PlayerId, home: Vec2) -> Option<Vec2> {
+    let enemies = w
+        .entities
+        .values()
+        .filter(|e| e.owner.is_some_and(|o| o != me) && e.alive());
+    let mut best: Option<(bool, f32, Vec2)> = None;
+    for e in enemies {
+        let key = (
+            e.building_kind() != Some(BuildingKind::TownHall),
+            e.pos.distance(home),
+            e.pos,
+        );
+        if best.is_none_or(|b| (key.0, key.1) < (b.0, b.1)) {
+            best = Some(key);
+        }
+    }
+    best.map(|b| b.2)
+}
+
+/// Searches rings around `near` for a free spot, keeping `margin` free tiles
+/// around the footprint so buildings do not wall each other in.
+fn find_spot(w: &World, kind: BuildingKind, near: Vec2, margin: i32) -> Option<TilePos> {
+    let size = kind.stats().size;
+    let c = TilePos::from_vec(near);
+    for r in 2i32..20 {
+        for dy in -r..=r {
+            for dx in -r..=r {
+                if dx.abs() != r && dy.abs() != r {
+                    continue;
+                }
+                let t = TilePos::new(c.x + dx - size / 2, c.y + dy - size / 2);
+                let rect = Rect::new(t.x, t.y, size, size);
+                let clear = if margin > 0 {
+                    w.map.is_area_free(rect.expand(margin))
+                } else {
+                    w.map.is_area_free(rect)
+                };
+                if clear {
+                    return Some(t);
+                }
+            }
+        }
+    }
+    None
+}

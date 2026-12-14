@@ -1,0 +1,86 @@
+# Ferrum Realms
+
+A small real-time strategy game written in Rust, in the spirit of classic
+historical RTS games: gather resources, grow an economy, raise an army and
+destroy your rival. All code, data and (placeholder) art are original.
+
+This is the **simplified first version**: one 1v1 skirmish against an AI on a
+procedurally generated map.
+
+![screenshot](docs/screenshot.png)
+
+## Running
+
+```sh
+cargo run --release -p realms-client            # random map
+cargo run --release -p realms-client -- 42      # fixed seed
+cargo run --release -p realms-client -- 42 --spectate --speed 3   # watch AI vs AI
+```
+
+Headless AI-vs-AI match with a per-minute economy report:
+
+```sh
+cargo run --release -p realms-sim --example headless -- <seed> <minutes>
+```
+
+## How to play
+
+| Input | Action |
+|---|---|
+| Left click / drag | Select (Shift adds to the selection) |
+| Right click | Contextual order: move, gather, build/help build, attack; on a selected building it sets the rally point |
+| Arrows, screen edge, middle drag, wheel | Move and zoom the camera |
+| Minimap click | Jump the camera there (right click = order there) |
+| `H` `F` `M` `L` `N` `B` `T` (workers selected) | Place House, Farm, Mill, Lumber Camp, Mining Camp, Barracks, Town Hall (Shift keeps placing) |
+| `Q` `W` (building selected) | Train units; `X` cancels the last one, `R` sets the rally point |
+| `A` / `S` | Attack-move / stop |
+| `.` | Cycle idle workers |
+| `Space` | Centre on your Town Hall |
+| `P`, `+`/`-` | Pause, game speed |
+
+You win when the rival has no units or buildings left.
+
+## Game content (v0.1)
+
+- **Resources:** food (berry bushes, farms), wood (trees), gold and stone (mines).
+  Workers carry 10 at a time to the nearest suitable drop-off.
+- **Units:** Worker, Soldier (melee), Archer (range 4).
+- **Buildings:** Town Hall (drop-off for everything, trains workers, +5 pop),
+  House (+5 pop), Farm (renewable food until exhausted), Mill / Lumber Camp /
+  Mining Camp (drop-offs), Barracks (trains Soldiers and Archers).
+- **AI opponent:** balances workers between resources, builds houses and farms,
+  expands with drop-off camps and sends growing attack waves.
+
+All balance numbers live in [`crates/sim/src/data.rs`](crates/sim/src/data.rs).
+
+## Architecture
+
+```
+crates/
+  sim/      realms-sim: headless, deterministic game logic (no dependencies)
+    data.rs     units, buildings, resources and their stats
+    map.rs      terrain + occupancy grid
+    mapgen.rs   procedural skirmish map
+    path.rs     A* (8 directions, falls back to closest reachable tile)
+    world.rs    entities, orders, commands, fixed 20 Hz tick
+    ai.rs       scripted opponent, issues ordinary Commands
+  client/   realms-client: macroquad window, camera, input, rendering, HUD
+```
+
+The simulation is only changed through `World::issue(player, Command)` and
+advanced with `World::step()`. Human input and the AI go through the same
+path, which keeps the logic testable headlessly and will make lockstep
+multiplayer and replays straightforward later.
+
+## Roadmap
+
+Ideas for the next steps, roughly in order:
+
+1. Fog of war and line of sight
+2. Unit collision / separation and smarter group movement
+3. Ages (tech progression) and upgrades at a Blacksmith-style building
+4. More units (cavalry, siege) with attack bonuses and armor
+5. Walls, towers and garrisoning
+6. Real sprites, animation and sound
+7. Save/load and replays (the sim is already deterministic)
+8. Lockstep multiplayer

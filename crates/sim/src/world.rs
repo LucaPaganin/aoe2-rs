@@ -1,0 +1,1312 @@
+//! The game world: entities, players, orders and the fixed-step update.
+
+use std::collections::{BTreeMap, VecDeque};
+
+use crate::data::{BuildingKind, NodeKind, ResourceKind, Stock, UnitKind, FARM_FOOD};
+use crate::map::Map;
+use crate::math::{Rect, TilePos, Vec2};
+use crate::path::find_path;
+use crate::EntityId;
+
+pub const TICKS_PER_SECOND: u32 = 20;
+pub const DT: f32 = 1.0 / TICKS_PER_SECOND as f32;
+pub const POP_LIMIT: u32 = 200;
+pub const CARRY_CAPACITY: f32 = 10.0;
+pub const MAX_QUEUE: usize = 5;
+/// How far a gatherer looks for a new node when its current one runs out.
+const NODE_SEARCH_RADIUS: f32 = 10.0;
+
+pub type PlayerId = u8;
+
+#[derive(Clone, Debug)]
+pub struct Player {
+    pub id: PlayerId,
+    pub name: String,
+    pub stock: Stock,
+    pub defeated: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntityKind {
+    Unit(UnitKind),
+    Building(BuildingKind),
+    Node(NodeKind),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Order {
+    Idle,
+    Move {
+        target: Vec2,
+    },
+    /// Move, but engage any enemy met on the way.
+    AttackMove {
+        target: Vec2,
+    },
+    Attack {
+        target: EntityId,
+        /// Attack-move destination to resume once the target is gone.
+        resume: Option<Vec2>,
+    },
+    Gather {
+        node: EntityId,
+        resource: ResourceKind,
+        returning: bool,
+    },
+    Build {
+        site: EntityId,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct Entity {
+    pub id: EntityId,
+    pub owner: Option<PlayerId>,
+    pub kind: EntityKind,
+    /// Center position in tile units.
+    pub pos: Vec2,
+    pub hp: f32,
+    pub max_hp: f32,
+
+    // --- units ---
+    pub order: Order,
+    /// Remaining waypoints, stored reversed (next waypoint is `last()`).
+    pub path: Vec<TilePos>,
+    path_goal: Option<(Rect, i32)>,
+    pub carrying: Option<(ResourceKind, f32)>,
+    pub cooldown: f32,
+
+    // --- buildings and nodes ---
+    pub rect: Rect,
+    /// Construction progress in `0.0..=1.0`.
+    pub progress: f32,
+    pub queue: VecDeque<UnitKind>,
+    pub train_timer: f32,
+    pub rally: Option<Vec2>,
+    /// Remaining resources in a node.
+    pub amount: f32,
+}
+
+impl Entity {
+    fn new(id: EntityId, owner: Option<PlayerId>, kind: EntityKind, pos: Vec2, rect: Rect) -> Self {
+        Self {
+            id,
+            owner,
+            kind,
+            pos,
+            hp: 1.0,
+            max_hp: 1.0,
+            order: Order::Idle,
+            path: Vec::new(),
+            path_goal: None,
+            carrying: None,
+            cooldown: 0.0,
+            rect,
+            progress: 1.0,
+            queue: VecDeque::new(),
+            train_timer: 0.0,
+            rally: None,
+            amount: 0.0,
+        }
+    }
+
+    pub fn tile(&self) -> TilePos {
+        TilePos::from_vec(self.pos)
+    }
+    /// The tiles the entity occupies (a unit occupies its current tile).
+    pub fn footprint(&self) -> Rect {
+        match self.kind {
+            EntityKind::Unit(_) => Rect::tile(self.tile()),
+            _ => self.rect,
+        }
+    }
+    pub fn unit_kind(&self) -> Option<UnitKind> {
+        match self.kind {
+            EntityKind::Unit(k) => Some(k),
+            _ => None,
+        }
+    }
+    pub fn building_kind(&self) -> Option<BuildingKind> {
+        match self.kind {
+            EntityKind::Building(k) => Some(k),
+            _ => None,
+        }
+    }
+    pub fn node_kind(&self) -> Option<NodeKind> {
+        match self.kind {
+            EntityKind::Node(k) => Some(k),
+            _ => None,
+        }
+    }
+    pub fn is_complete(&self) -> bool {
+        self.progress >= 1.0
+    }
+    pub fn alive(&self) -> bool {
+        match self.kind {
+            EntityKind::Node(_) => self.amount > 0.0,
+            _ => self.hp > 0.0,
+        }
+    }
+    fn set_order(&mut self, order: Order) {
+        self.order = order;
+        self.path.clear();
+        self.path_goal = None;
+    }
+}
+
+/// Short-lived visual hint (an attack) for the renderer.
+#[derive(Clone, Copy, Debug)]
+pub struct Effect {
+    pub from: Vec2,
+    pub to: Vec2,
+    pub ranged: bool,
+    pub ttl: f32,
+}
+
+/// Everything a player (human or AI) can ask the simulation to do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command {
+    Move {
+        units: Vec<EntityId>,
+        target: Vec2,
+    },
+    AttackMove {
+        units: Vec<EntityId>,
+        target: Vec2,
+    },
+    Attack {
+        units: Vec<EntityId>,
+        target: EntityId,
+    },
+    Gather {
+        units: Vec<EntityId>,
+        node: EntityId,
+    },
+    /// Pay for and place a foundation, then send the workers to build it.
+    Build {
+        units: Vec<EntityId>,
+        kind: BuildingKind,
+        tile: TilePos,
+    },
+    /// Help building an existing foundation.
+    Construct {
+        units: Vec<EntityId>,
+        site: EntityId,
+    },
+    Train {
+        building: EntityId,
+        unit: UnitKind,
+    },
+    CancelTrain {
+        building: EntityId,
+    },
+    SetRally {
+        building: EntityId,
+        pos: Vec2,
+    },
+    Stop {
+        units: Vec<EntityId>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandError {
+    NoValidUnits,
+    InvalidTarget,
+    InvalidPlacement,
+    NotEnoughResources,
+    QueueFull,
+}
+
+enum Approach {
+    Arrived,
+    Moving,
+    Unreachable,
+}
+
+pub struct World {
+    pub map: Map,
+    pub entities: BTreeMap<EntityId, Entity>,
+    pub players: Vec<Player>,
+    pub tick: u64,
+    pub effects: Vec<Effect>,
+    pub winner: Option<PlayerId>,
+    next_id: u32,
+}
+
+impl World {
+    pub fn new(map: Map, player_names: &[&str], start_stock: Stock) -> Self {
+        let players = player_names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| Player {
+                id: i as PlayerId,
+                name: n.to_string(),
+                stock: start_stock,
+                defeated: false,
+            })
+            .collect();
+        Self {
+            map,
+            entities: BTreeMap::new(),
+            players,
+            tick: 0,
+            effects: Vec::new(),
+            winner: None,
+            next_id: 1,
+        }
+    }
+
+    pub fn elapsed_seconds(&self) -> f32 {
+        self.tick as f32 * DT
+    }
+
+    // ------------------------------------------------------------------
+    // Spawning
+    // ------------------------------------------------------------------
+
+    fn alloc_id(&mut self) -> EntityId {
+        let id = EntityId(self.next_id);
+        self.next_id += 1;
+        id
+    }
+
+    pub fn spawn_unit(&mut self, owner: PlayerId, kind: UnitKind, pos: Vec2) -> EntityId {
+        let id = self.alloc_id();
+        let mut e = Entity::new(
+            id,
+            Some(owner),
+            EntityKind::Unit(kind),
+            pos,
+            Rect::tile(TilePos::from_vec(pos)),
+        );
+        e.hp = kind.stats().hp;
+        e.max_hp = e.hp;
+        self.entities.insert(id, e);
+        id
+    }
+
+    /// Places a building (or a foundation when `complete` is false).
+    /// Returns `None` if the area is not free.
+    pub fn spawn_building(
+        &mut self,
+        owner: PlayerId,
+        kind: BuildingKind,
+        tile: TilePos,
+        complete: bool,
+    ) -> Option<EntityId> {
+        let rect = self.building_rect(kind, tile);
+        if !self.map.is_area_free(rect) {
+            return None;
+        }
+        let id = self.alloc_id();
+        let mut e = Entity::new(
+            id,
+            Some(owner),
+            EntityKind::Building(kind),
+            rect.center(),
+            rect,
+        );
+        e.max_hp = kind.stats().hp;
+        if complete {
+            e.hp = e.max_hp;
+            e.progress = 1.0;
+            if kind == BuildingKind::Farm {
+                e.amount = FARM_FOOD;
+            }
+        } else {
+            e.hp = 1.0;
+            e.progress = 0.0;
+        }
+        self.map.occupy(rect, Some(id));
+        self.entities.insert(id, e);
+        Some(id)
+    }
+
+    pub fn spawn_node(&mut self, kind: NodeKind, tile: TilePos) -> Option<EntityId> {
+        let rect = Rect::tile(tile);
+        if !self.map.is_area_free(rect) {
+            return None;
+        }
+        let id = self.alloc_id();
+        let mut e = Entity::new(id, None, EntityKind::Node(kind), rect.center(), rect);
+        e.amount = kind.initial_amount();
+        self.map.occupy(rect, Some(id));
+        self.entities.insert(id, e);
+        Some(id)
+    }
+
+    pub fn building_rect(&self, kind: BuildingKind, tile: TilePos) -> Rect {
+        let s = kind.stats().size;
+        Rect::new(tile.x, tile.y, s, s)
+    }
+
+    pub fn can_place(&self, kind: BuildingKind, tile: TilePos) -> bool {
+        self.map.is_area_free(self.building_rect(kind, tile))
+    }
+
+    // ------------------------------------------------------------------
+    // Queries
+    // ------------------------------------------------------------------
+
+    pub fn pop_used(&self, player: PlayerId) -> u32 {
+        self.entities
+            .values()
+            .filter(|e| e.owner == Some(player) && e.unit_kind().is_some())
+            .count() as u32
+    }
+
+    pub fn pop_cap(&self, player: PlayerId) -> u32 {
+        let cap: u32 = self
+            .entities
+            .values()
+            .filter(|e| e.owner == Some(player) && e.is_complete())
+            .filter_map(|e| e.building_kind())
+            .map(|k| k.stats().pop_provided)
+            .sum();
+        cap.min(POP_LIMIT)
+    }
+
+    fn is_enemy(&self, me: Option<PlayerId>, other: &Entity) -> bool {
+        match (me, other.owner) {
+            (Some(a), Some(b)) => a != b,
+            _ => false,
+        }
+    }
+
+    /// Nearest enemy within `radius`, preferring units over buildings.
+    pub fn find_enemy_near(
+        &self,
+        owner: Option<PlayerId>,
+        pos: Vec2,
+        radius: f32,
+    ) -> Option<EntityId> {
+        let mut best: Option<(bool, f32, EntityId)> = None;
+        for e in self.entities.values() {
+            if !e.alive() || !self.is_enemy(owner, e) {
+                continue;
+            }
+            let d = e.footprint().dist_to_point(pos);
+            if d > radius {
+                continue;
+            }
+            let is_building = e.building_kind().is_some();
+            let key = (is_building, d, e.id);
+            if best.is_none_or(|b| (key.0, key.1) < (b.0, b.1)) {
+                best = Some(key);
+            }
+        }
+        best.map(|b| b.2)
+    }
+
+    /// A node can be gathered if at least one neighbouring tile is walkable.
+    fn node_accessible(&self, rect: Rect) -> bool {
+        rect.expand(1)
+            .tiles()
+            .any(|t| !rect.contains(t) && self.map.is_walkable(t))
+    }
+
+    /// Nearest accessible node yielding `resource` within `radius` of `pos`.
+    pub fn find_node(
+        &self,
+        resource: ResourceKind,
+        pos: Vec2,
+        radius: f32,
+        exclude: Option<EntityId>,
+    ) -> Option<EntityId> {
+        self.entities
+            .values()
+            .filter(|e| Some(e.id) != exclude && e.alive())
+            .filter(|e| e.node_kind().map(|k| k.resource()) == Some(resource))
+            .map(|e| (e.pos.distance(pos), e))
+            .filter(|(d, _)| *d <= radius)
+            .filter(|(_, e)| self.node_accessible(e.rect))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, e)| e.id)
+    }
+
+    /// What `player` could gather from `e`, if anything: a resource node, or one
+    /// of the player's own finished farms.
+    pub fn gatherable(&self, player: PlayerId, e: &Entity) -> Option<ResourceKind> {
+        if !e.alive() || e.amount <= 0.0 {
+            return None;
+        }
+        match e.kind {
+            EntityKind::Node(k) => Some(k.resource()),
+            EntityKind::Building(BuildingKind::Farm)
+                if e.owner == Some(player) && e.is_complete() =>
+            {
+                Some(ResourceKind::Food)
+            }
+            _ => None,
+        }
+    }
+
+    /// Nearest own finished farm within `radius` that nobody is working.
+    pub fn find_free_farm(&self, player: PlayerId, pos: Vec2, radius: f32) -> Option<EntityId> {
+        let taken = |farm: EntityId| {
+            self.entities
+                .values()
+                .any(|u| matches!(u.order, Order::Gather { node, .. } if node == farm))
+        };
+        self.entities
+            .values()
+            .filter(|e| e.building_kind() == Some(BuildingKind::Farm))
+            .filter(|e| self.gatherable(player, e).is_some())
+            .map(|e| (e.pos.distance(pos), e.id))
+            .filter(|(d, id)| *d <= radius && !taken(*id))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, id)| id)
+    }
+
+    /// Nearest completed own building that accepts `resource`.
+    pub fn nearest_dropoff(
+        &self,
+        owner: PlayerId,
+        pos: Vec2,
+        resource: ResourceKind,
+    ) -> Option<EntityId> {
+        self.entities
+            .values()
+            .filter(|e| e.owner == Some(owner) && e.is_complete() && e.alive())
+            .filter(|e| {
+                e.building_kind()
+                    .is_some_and(|k| k.stats().dropoff.contains(&resource))
+            })
+            .map(|e| (e.rect.dist_to_point(pos), e.id))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, id)| id)
+    }
+
+    // ------------------------------------------------------------------
+    // Commands
+    // ------------------------------------------------------------------
+
+    fn own_units(&self, player: PlayerId, ids: &[EntityId], workers_only: bool) -> Vec<EntityId> {
+        ids.iter()
+            .copied()
+            .filter(|id| {
+                self.entities.get(id).is_some_and(|e| {
+                    e.owner == Some(player)
+                        && e.alive()
+                        && match e.unit_kind() {
+                            Some(k) => !workers_only || k == UnitKind::Worker,
+                            None => false,
+                        }
+                })
+            })
+            .collect()
+    }
+
+    /// Distinct walkable tiles around `target`, one per unit, so groups spread out.
+    fn formation(&self, target: Vec2, n: usize) -> Vec<Vec2> {
+        if n <= 1 {
+            return vec![target; n];
+        }
+        let Some(start) = self.map.nearest_walkable(TilePos::from_vec(target), 8) else {
+            return vec![target; n];
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut queue = VecDeque::from([start]);
+        seen.insert(start);
+        let mut out = Vec::with_capacity(n);
+        while let Some(t) = queue.pop_front() {
+            out.push(t.center());
+            if out.len() == n {
+                break;
+            }
+            for (dx, dy) in [
+                (1, 0),
+                (-1, 0),
+                (0, 1),
+                (0, -1),
+                (1, 1),
+                (-1, 1),
+                (1, -1),
+                (-1, -1),
+            ] {
+                let nt = TilePos::new(t.x + dx, t.y + dy);
+                if self.map.is_walkable(nt) && seen.insert(nt) {
+                    queue.push_back(nt);
+                }
+            }
+        }
+        while out.len() < n {
+            out.push(target);
+        }
+        out
+    }
+
+    pub fn issue(&mut self, player: PlayerId, cmd: Command) -> Result<(), CommandError> {
+        let attack = matches!(cmd, Command::AttackMove { .. });
+        match cmd {
+            Command::Move { units, target } | Command::AttackMove { units, target } => {
+                let units = self.own_units(player, &units, false);
+                if units.is_empty() {
+                    return Err(CommandError::NoValidUnits);
+                }
+                let spots = self.formation(target, units.len());
+                for (id, spot) in units.iter().zip(spots) {
+                    let order = if attack {
+                        Order::AttackMove { target: spot }
+                    } else {
+                        Order::Move { target: spot }
+                    };
+                    self.entities.get_mut(id).unwrap().set_order(order);
+                }
+            }
+            Command::Attack { units, target } => {
+                let units = self.own_units(player, &units, false);
+                if units.is_empty() {
+                    return Err(CommandError::NoValidUnits);
+                }
+                let valid = self
+                    .entities
+                    .get(&target)
+                    .is_some_and(|t| t.alive() && t.owner.is_some_and(|o| o != player));
+                if !valid {
+                    return Err(CommandError::InvalidTarget);
+                }
+                for id in units {
+                    self.entities
+                        .get_mut(&id)
+                        .unwrap()
+                        .set_order(Order::Attack {
+                            target,
+                            resume: None,
+                        });
+                }
+            }
+            Command::Gather { units, node } => {
+                let units = self.own_units(player, &units, true);
+                if units.is_empty() {
+                    return Err(CommandError::NoValidUnits);
+                }
+                let resource = self
+                    .entities
+                    .get(&node)
+                    .and_then(|n| self.gatherable(player, n))
+                    .ok_or(CommandError::InvalidTarget)?;
+                for id in units {
+                    self.entities
+                        .get_mut(&id)
+                        .unwrap()
+                        .set_order(Order::Gather {
+                            node,
+                            resource,
+                            returning: false,
+                        });
+                }
+            }
+            Command::Build { units, kind, tile } => {
+                let units = self.own_units(player, &units, true);
+                if units.is_empty() {
+                    return Err(CommandError::NoValidUnits);
+                }
+                if !self.can_place(kind, tile) {
+                    return Err(CommandError::InvalidPlacement);
+                }
+                let cost = kind.stats().cost;
+                if !self.players[player as usize].stock.pay(&cost) {
+                    return Err(CommandError::NotEnoughResources);
+                }
+                let site = self
+                    .spawn_building(player, kind, tile, false)
+                    .expect("placement checked above");
+                for id in units {
+                    self.entities
+                        .get_mut(&id)
+                        .unwrap()
+                        .set_order(Order::Build { site });
+                }
+            }
+            Command::Construct { units, site } => {
+                let units = self.own_units(player, &units, true);
+                if units.is_empty() {
+                    return Err(CommandError::NoValidUnits);
+                }
+                let valid = self.entities.get(&site).is_some_and(|s| {
+                    s.owner == Some(player) && s.building_kind().is_some() && !s.is_complete()
+                });
+                if !valid {
+                    return Err(CommandError::InvalidTarget);
+                }
+                for id in units {
+                    self.entities
+                        .get_mut(&id)
+                        .unwrap()
+                        .set_order(Order::Build { site });
+                }
+            }
+            Command::Train { building, unit } => {
+                let b = self
+                    .entities
+                    .get(&building)
+                    .filter(|b| b.owner == Some(player) && b.is_complete() && b.alive())
+                    .ok_or(CommandError::InvalidTarget)?;
+                let kind = b.building_kind().ok_or(CommandError::InvalidTarget)?;
+                if !kind.stats().trains.contains(&unit) {
+                    return Err(CommandError::InvalidTarget);
+                }
+                if b.queue.len() >= MAX_QUEUE {
+                    return Err(CommandError::QueueFull);
+                }
+                if !self.players[player as usize].stock.pay(&unit.stats().cost) {
+                    return Err(CommandError::NotEnoughResources);
+                }
+                self.entities
+                    .get_mut(&building)
+                    .unwrap()
+                    .queue
+                    .push_back(unit);
+            }
+            Command::CancelTrain { building } => {
+                let b = self
+                    .entities
+                    .get_mut(&building)
+                    .filter(|b| b.owner == Some(player))
+                    .ok_or(CommandError::InvalidTarget)?;
+                let unit = b.queue.pop_back().ok_or(CommandError::InvalidTarget)?;
+                if b.queue.is_empty() {
+                    b.train_timer = 0.0;
+                }
+                self.players[player as usize]
+                    .stock
+                    .refund(&unit.stats().cost);
+            }
+            Command::SetRally { building, pos } => {
+                let b = self
+                    .entities
+                    .get_mut(&building)
+                    .filter(|b| b.owner == Some(player) && b.building_kind().is_some())
+                    .ok_or(CommandError::InvalidTarget)?;
+                b.rally = Some(pos);
+            }
+            Command::Stop { units } => {
+                let units = self.own_units(player, &units, false);
+                if units.is_empty() {
+                    return Err(CommandError::NoValidUnits);
+                }
+                for id in units {
+                    self.entities.get_mut(&id).unwrap().set_order(Order::Idle);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
+    // Simulation step
+    // ------------------------------------------------------------------
+
+    /// Advances the simulation by one tick ([`DT`] seconds).
+    pub fn step(&mut self) {
+        if self.winner.is_some() {
+            return;
+        }
+        let ids: Vec<EntityId> = self.entities.keys().copied().collect();
+        for id in ids {
+            let Some(mut e) = self.entities.remove(&id) else {
+                continue;
+            };
+            if e.alive() {
+                match e.kind {
+                    EntityKind::Unit(_) => self.update_unit(&mut e),
+                    EntityKind::Building(_) => self.update_building(&mut e),
+                    EntityKind::Node(_) => {}
+                }
+            }
+            self.entities.insert(id, e);
+        }
+
+        // Remove the dead and depleted.
+        let dead: Vec<EntityId> = self
+            .entities
+            .values()
+            .filter(|e| !e.alive())
+            .map(|e| e.id)
+            .collect();
+        for id in dead {
+            if let Some(e) = self.entities.remove(&id) {
+                if e.unit_kind().is_none() {
+                    self.map.occupy(e.rect, None);
+                }
+            }
+        }
+
+        for fx in &mut self.effects {
+            fx.ttl -= DT;
+        }
+        self.effects.retain(|fx| fx.ttl > 0.0);
+
+        self.update_defeat();
+        self.tick += 1;
+    }
+
+    fn update_defeat(&mut self) {
+        for p in 0..self.players.len() {
+            if self.players[p].defeated {
+                continue;
+            }
+            let alive = self
+                .entities
+                .values()
+                .any(|e| e.owner == Some(p as PlayerId) && e.node_kind().is_none());
+            if !alive {
+                self.players[p].defeated = true;
+            }
+        }
+        let remaining: Vec<PlayerId> = self
+            .players
+            .iter()
+            .filter(|p| !p.defeated)
+            .map(|p| p.id)
+            .collect();
+        if self.players.len() > 1 && remaining.len() == 1 {
+            self.winner = Some(remaining[0]);
+        }
+    }
+
+    fn update_building(&mut self, e: &mut Entity) {
+        if !e.is_complete() || e.queue.is_empty() {
+            return;
+        }
+        let owner = e.owner.expect("buildings have owners");
+        // `e` is temporarily out of `entities` while it updates, so add its own
+        // population room back in.
+        let own_room = e.building_kind().map_or(0, |k| k.stats().pop_provided);
+        let cap = (self.pop_cap(owner) + own_room).min(POP_LIMIT);
+        if e.train_timer == 0.0 && self.pop_used(owner) >= cap {
+            return; // housed: wait for more population room
+        }
+        let unit = *e.queue.front().unwrap();
+        e.train_timer += DT;
+        if e.train_timer < unit.stats().train_time {
+            return;
+        }
+        let center = TilePos::from_vec(e.rect.center());
+        let Some(spawn) = self.map.nearest_walkable(center, 8) else {
+            return; // boxed in: hold the unit until there is room
+        };
+        e.queue.pop_front();
+        e.train_timer = 0.0;
+        let id = self.spawn_unit(owner, unit, spawn.center());
+        if let Some(rally) = e.rally {
+            self.entities
+                .get_mut(&id)
+                .unwrap()
+                .set_order(Order::Move { target: rally });
+        }
+    }
+
+    fn update_unit(&mut self, e: &mut Entity) {
+        let kind = e.unit_kind().unwrap();
+        e.cooldown = (e.cooldown - DT).max(0.0);
+
+        // A foundation may have been placed on top of us: step out.
+        if !self.map.is_walkable(e.tile()) {
+            if let Some(t) = self.map.nearest_walkable(e.tile(), 6) {
+                e.pos = t.center();
+                e.path.clear();
+                e.path_goal = None;
+            }
+        }
+
+        let st = kind.stats();
+        match e.order {
+            Order::Idle => {
+                if kind.is_military() {
+                    if let Some(t) = self.find_enemy_near(e.owner, e.pos, st.sight) {
+                        e.set_order(Order::Attack {
+                            target: t,
+                            resume: None,
+                        });
+                    }
+                }
+            }
+            Order::Move { target } => {
+                let goal = Rect::tile(TilePos::from_vec(target));
+                if !matches!(self.approach(e, goal, 0, st.speed), Approach::Moving) {
+                    e.set_order(Order::Idle);
+                }
+            }
+            Order::AttackMove { target } => {
+                if let Some(t) = self.find_enemy_near(e.owner, e.pos, st.sight) {
+                    e.set_order(Order::Attack {
+                        target: t,
+                        resume: Some(target),
+                    });
+                } else {
+                    let goal = Rect::tile(TilePos::from_vec(target));
+                    if !matches!(self.approach(e, goal, 0, st.speed), Approach::Moving) {
+                        e.set_order(Order::Idle);
+                    }
+                }
+            }
+            Order::Attack { target, resume } => self.do_attack(e, kind, target, resume),
+            Order::Gather {
+                node,
+                resource,
+                returning,
+            } => self.do_gather(e, node, resource, returning),
+            Order::Build { site } => self.do_build(e, site),
+        }
+    }
+
+    /// Moves `e` towards the region within `reach` tiles of `goal`.
+    fn approach(&mut self, e: &mut Entity, goal: Rect, reach: i32, speed: f32) -> Approach {
+        if goal.cheb_dist(e.tile()) <= reach {
+            e.path.clear();
+            e.path_goal = None;
+            return Approach::Arrived;
+        }
+        if e.path.is_empty() || e.path_goal != Some((goal, reach)) {
+            let mut p = find_path(&self.map, e.tile(), goal, reach);
+            if p.is_empty() {
+                e.path_goal = None;
+                return Approach::Unreachable;
+            }
+            p.reverse();
+            e.path = p;
+            e.path_goal = Some((goal, reach));
+        }
+        self.follow_path(e, speed);
+        Approach::Moving
+    }
+
+    fn follow_path(&self, e: &mut Entity, speed: f32) {
+        let mut budget = speed * DT;
+        while budget > 0.0 {
+            let Some(&next) = e.path.last() else { break };
+            if !self.map.is_walkable(next) {
+                // Path got blocked (new building): force a re-plan next tick.
+                e.path.clear();
+                e.path_goal = None;
+                break;
+            }
+            let delta = next.center() - e.pos;
+            let dist = delta.length();
+            if dist <= budget {
+                e.pos = next.center();
+                budget -= dist;
+                e.path.pop();
+            } else {
+                e.pos = e.pos + delta * (budget / dist);
+                budget = 0.0;
+            }
+        }
+    }
+
+    fn do_attack(
+        &mut self,
+        e: &mut Entity,
+        kind: UnitKind,
+        target: EntityId,
+        resume: Option<Vec2>,
+    ) {
+        let st = kind.stats();
+        let target_info = self
+            .entities
+            .get(&target)
+            .filter(|t| t.alive() && self.is_enemy(e.owner, t))
+            .map(|t| (t.footprint(), t.pos, t.building_kind().is_some()));
+        let Some((rect, tpos, is_building)) = target_info else {
+            e.set_order(resume.map_or(Order::Idle, |p| Order::AttackMove { target: p }));
+            return;
+        };
+        match self.approach(e, rect, st.range, st.speed) {
+            Approach::Arrived => {
+                if e.cooldown <= 0.0 {
+                    let dmg = if is_building {
+                        st.building_attack
+                    } else {
+                        st.attack
+                    };
+                    e.cooldown = st.cooldown;
+                    self.effects.push(Effect {
+                        from: e.pos,
+                        to: tpos,
+                        ranged: st.range > 1,
+                        ttl: 0.25,
+                    });
+                    if let Some(t) = self.entities.get_mut(&target) {
+                        t.hp -= dmg;
+                        // Idle military units fight back.
+                        if t.order == Order::Idle && t.unit_kind().is_some_and(|k| k.is_military())
+                        {
+                            t.set_order(Order::Attack {
+                                target: e.id,
+                                resume: None,
+                            });
+                        }
+                    }
+                }
+            }
+            Approach::Moving => {}
+            Approach::Unreachable => {
+                e.set_order(resume.map_or(Order::Idle, |p| Order::AttackMove { target: p }))
+            }
+        }
+    }
+
+    fn do_gather(
+        &mut self,
+        e: &mut Entity,
+        node: EntityId,
+        resource: ResourceKind,
+        returning: bool,
+    ) {
+        let owner = e.owner.expect("units have owners");
+        let speed = UnitKind::Worker.stats().speed;
+        let carried = match e.carrying {
+            Some((r, a)) if r == resource => a,
+            _ => 0.0,
+        };
+
+        if returning || carried >= CARRY_CAPACITY {
+            let Some(drop) = self.nearest_dropoff(owner, e.pos, resource) else {
+                e.set_order(Order::Idle);
+                return;
+            };
+            let rect = self.entities[&drop].rect;
+            match self.approach(e, rect, 1, speed) {
+                Approach::Arrived => {
+                    *self.players[owner as usize].stock.get_mut(resource) += carried.round() as u32;
+                    e.carrying = None;
+                    e.order = Order::Gather {
+                        node,
+                        resource,
+                        returning: false,
+                    };
+                }
+                Approach::Moving => {
+                    e.order = Order::Gather {
+                        node,
+                        resource,
+                        returning: true,
+                    };
+                }
+                Approach::Unreachable => e.set_order(Order::Idle),
+            }
+            return;
+        }
+
+        let node_ok = self
+            .entities
+            .get(&node)
+            .is_some_and(|n| self.gatherable(owner, n) == Some(resource));
+        let node = if node_ok {
+            node
+        } else {
+            let next = if resource == ResourceKind::Food {
+                self.find_free_farm(owner, e.pos, NODE_SEARCH_RADIUS)
+                    .or_else(|| self.find_node(resource, e.pos, NODE_SEARCH_RADIUS, Some(node)))
+            } else {
+                self.find_node(resource, e.pos, NODE_SEARCH_RADIUS, Some(node))
+            };
+            match next {
+                Some(n) => {
+                    e.set_order(Order::Gather {
+                        node: n,
+                        resource,
+                        returning: false,
+                    });
+                    n
+                }
+                None => {
+                    e.set_order(if carried > 0.0 {
+                        Order::Gather {
+                            node,
+                            resource,
+                            returning: true,
+                        }
+                    } else {
+                        Order::Idle
+                    });
+                    return;
+                }
+            }
+        };
+
+        let rect = self.entities[&node].rect;
+        match self.approach(e, rect, 1, speed) {
+            Approach::Arrived => {
+                let n = self.entities.get_mut(&node).unwrap();
+                let take = (resource.gather_rate() * DT)
+                    .min(n.amount)
+                    .min(CARRY_CAPACITY - carried);
+                n.amount -= take;
+                if n.amount <= 0.0 && n.building_kind() == Some(BuildingKind::Farm) {
+                    n.hp = 0.0; // exhausted farms disappear
+                }
+                let now = carried + take;
+                e.carrying = Some((resource, now));
+                if now >= CARRY_CAPACITY - 1e-3 {
+                    e.order = Order::Gather {
+                        node,
+                        resource,
+                        returning: true,
+                    };
+                }
+            }
+            Approach::Moving => {}
+            Approach::Unreachable => {
+                // Probably a tree deep inside a forest: try a neighbour.
+                match self.find_node(resource, rect.center(), NODE_SEARCH_RADIUS, Some(node)) {
+                    Some(n) if n != node => e.set_order(Order::Gather {
+                        node: n,
+                        resource,
+                        returning: false,
+                    }),
+                    _ => e.set_order(Order::Idle),
+                }
+            }
+        }
+    }
+
+    fn do_build(&mut self, e: &mut Entity, site: EntityId) {
+        let speed = UnitKind::Worker.stats().speed;
+        let site_info = self
+            .entities
+            .get(&site)
+            .filter(|s| s.owner == e.owner && s.alive() && !s.is_complete())
+            .and_then(|s| s.building_kind().map(|k| (s.rect, k)));
+        let Some((rect, kind)) = site_info else {
+            self.after_build(e, site);
+            return;
+        };
+        match self.approach(e, rect, 1, speed) {
+            Approach::Arrived => {
+                let s = self.entities.get_mut(&site).unwrap();
+                let delta = DT / kind.stats().build_time;
+                s.progress = (s.progress + delta).min(1.0);
+                s.hp = (s.hp + s.max_hp * delta).min(s.max_hp);
+                if s.progress >= 1.0 && kind == BuildingKind::Farm {
+                    s.amount = FARM_FOOD;
+                }
+                if s.progress >= 1.0 {
+                    self.after_build(e, site);
+                }
+            }
+            Approach::Moving => {}
+            Approach::Unreachable => e.set_order(Order::Idle),
+        }
+    }
+
+    /// After finishing a drop-off building, workers start gathering nearby.
+    fn after_build(&mut self, e: &mut Entity, site: EntityId) {
+        let next = self.entities.get(&site).and_then(|s| {
+            let k = s.building_kind()?;
+            if k == BuildingKind::Farm && s.is_complete() && s.alive() {
+                return Some(Order::Gather {
+                    node: site,
+                    resource: ResourceKind::Food,
+                    returning: false,
+                });
+            }
+            if !s.is_complete() || k == BuildingKind::TownHall {
+                return None;
+            }
+            k.stats().dropoff.iter().find_map(|&r| {
+                self.find_node(r, s.rect.center(), 8.0, None)
+                    .map(|n| Order::Gather {
+                        node: n,
+                        resource: r,
+                        returning: false,
+                    })
+            })
+        });
+        e.set_order(next.unwrap_or(Order::Idle));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bare_world() -> World {
+        World::new(
+            Map::new(40, 40),
+            &["A", "B"],
+            Stock::new(200, 200, 100, 200),
+        )
+    }
+
+    /// Player B owns a far-away house so the game does not end immediately.
+    fn world() -> World {
+        let mut w = bare_world();
+        w.spawn_building(1, BuildingKind::House, TilePos::new(36, 36), true)
+            .unwrap();
+        w
+    }
+
+    fn run(w: &mut World, seconds: f32) {
+        for _ in 0..(seconds * TICKS_PER_SECOND as f32) as u32 {
+            w.step();
+        }
+    }
+
+    #[test]
+    fn worker_gathers_and_deposits() {
+        let mut w = world();
+        w.spawn_building(0, BuildingKind::TownHall, TilePos::new(5, 5), true)
+            .unwrap();
+        let tree = w.spawn_node(NodeKind::Tree, TilePos::new(12, 6)).unwrap();
+        let worker = w.spawn_unit(0, UnitKind::Worker, Vec2::new(9.5, 6.5));
+        w.issue(
+            0,
+            Command::Gather {
+                units: vec![worker],
+                node: tree,
+            },
+        )
+        .unwrap();
+        run(&mut w, 40.0);
+        assert!(
+            w.players[0].stock.wood >= 220,
+            "wood = {}",
+            w.players[0].stock.wood
+        );
+        assert!(w.entities[&tree].amount < 80.0);
+    }
+
+    #[test]
+    fn training_costs_and_spawns() {
+        let mut w = world();
+        let th = w
+            .spawn_building(0, BuildingKind::TownHall, TilePos::new(5, 5), true)
+            .unwrap();
+        w.issue(
+            0,
+            Command::Train {
+                building: th,
+                unit: UnitKind::Worker,
+            },
+        )
+        .unwrap();
+        assert_eq!(w.players[0].stock.food, 150);
+        assert_eq!(w.pop_used(0), 0);
+        run(&mut w, 8.5);
+        assert_eq!(w.pop_used(0), 1);
+    }
+
+    #[test]
+    fn housed_blocks_training() {
+        let mut w = world();
+        let th = w
+            .spawn_building(0, BuildingKind::TownHall, TilePos::new(5, 5), true)
+            .unwrap();
+        for i in 0..5 {
+            w.spawn_unit(0, UnitKind::Worker, Vec2::new(15.5 + i as f32, 15.5));
+        }
+        w.issue(
+            0,
+            Command::Train {
+                building: th,
+                unit: UnitKind::Worker,
+            },
+        )
+        .unwrap();
+        run(&mut w, 20.0);
+        assert_eq!(w.pop_used(0), 5);
+    }
+
+    #[test]
+    fn build_house_raises_pop_cap() {
+        let mut w = world();
+        w.spawn_building(0, BuildingKind::TownHall, TilePos::new(5, 5), true)
+            .unwrap();
+        let worker = w.spawn_unit(0, UnitKind::Worker, Vec2::new(9.5, 9.5));
+        assert_eq!(w.pop_cap(0), 5);
+        w.issue(
+            0,
+            Command::Build {
+                units: vec![worker],
+                kind: BuildingKind::House,
+                tile: TilePos::new(12, 12),
+            },
+        )
+        .unwrap();
+        assert_eq!(w.players[0].stock.wood, 175);
+        run(&mut w, 20.0);
+        assert_eq!(w.pop_cap(0), 10);
+    }
+
+    #[test]
+    fn farm_is_built_then_farmed() {
+        let mut w = world();
+        w.spawn_building(0, BuildingKind::TownHall, TilePos::new(5, 5), true)
+            .unwrap();
+        let worker = w.spawn_unit(0, UnitKind::Worker, Vec2::new(9.5, 9.5));
+        w.issue(
+            0,
+            Command::Build {
+                units: vec![worker],
+                kind: BuildingKind::Farm,
+                tile: TilePos::new(9, 5),
+            },
+        )
+        .unwrap();
+        run(&mut w, 60.0);
+        assert!(
+            w.players[0].stock.food > 230,
+            "food = {}",
+            w.players[0].stock.food
+        );
+        assert!(matches!(
+            w.entities[&worker].order,
+            Order::Gather {
+                resource: ResourceKind::Food,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn invalid_placement_is_rejected() {
+        let mut w = world();
+        let th = w
+            .spawn_building(0, BuildingKind::TownHall, TilePos::new(5, 5), true)
+            .unwrap();
+        let worker = w.spawn_unit(0, UnitKind::Worker, Vec2::new(9.5, 9.5));
+        let r = w.issue(
+            0,
+            Command::Build {
+                units: vec![worker],
+                kind: BuildingKind::House,
+                tile: TilePos::new(6, 6),
+            },
+        );
+        assert_eq!(r, Err(CommandError::InvalidPlacement));
+        assert_eq!(w.players[0].stock.wood, 200);
+        // Cannot command the enemy's units either.
+        let r = w.issue(
+            1,
+            Command::Stop {
+                units: vec![worker],
+            },
+        );
+        assert_eq!(r, Err(CommandError::NoValidUnits));
+        let _ = th;
+    }
+
+    #[test]
+    fn soldiers_fight_and_win_is_detected() {
+        let mut w = bare_world();
+        let a: Vec<_> = (0..3)
+            .map(|i| w.spawn_unit(0, UnitKind::Soldier, Vec2::new(10.5, 10.5 + i as f32)))
+            .collect();
+        let b = w.spawn_unit(1, UnitKind::Worker, Vec2::new(20.5, 10.5));
+        w.issue(
+            0,
+            Command::Attack {
+                units: a,
+                target: b,
+            },
+        )
+        .unwrap();
+        run(&mut w, 20.0);
+        assert!(!w.entities.contains_key(&b));
+        assert_eq!(w.winner, Some(0));
+    }
+}
