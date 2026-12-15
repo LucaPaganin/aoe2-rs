@@ -34,7 +34,9 @@ crates/sim/      realms-sim: headless, deterministic game logic, zero dependenci
 crates/client/   realms-client: macroquad window, camera, input, rendering, HUD
   src/art.rs       procedural sprites (CPU painter, supersampled) packed in one
                    atlas; terrain baked to a texture. All art is made in code.
-  src/render.rs    depth-sorted drawing, unit animation, HUD, minimap
+  src/render.rs    depth-sorted drawing, unit poses, HUD, minimap
+  src/fx.rs        client-only effects: particles, corpses, rubble (derived by
+                   watching the world; the sim knows nothing about them)
 ```
 
 ## Architectural rules

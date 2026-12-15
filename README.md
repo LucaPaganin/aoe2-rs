@@ -99,6 +99,6 @@ Ideas for the next steps, roughly in order:
 3. ~~Ages and upgrades~~ (done)
 4. ~~Cavalry, siege, armor and attack bonuses~~ (done); towers and a stronger, adaptive AI next
 5. Walls, towers and garrisoning
-6. Richer animation, particles and sound
+6. ~~Procedural animation and particles~~ (done); multi-frame sprites and sound
 7. Save/load and replays (the sim is already deterministic)
 8. Lockstep multiplayer

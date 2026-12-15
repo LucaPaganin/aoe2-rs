@@ -26,6 +26,7 @@ Everything is original: name, units, buildings, art and audio.
 | 2026-12-15 | Three ages (Dawn → Iron → Crown). Advancing is researched at the Town Hall (Iron 400F 100G / 40 s, Crown 600F 300G / 55 s) and needs buildings: Iron needs 2 different economy/military buildings, Crown needs a Smithy and a Stable. The age gates units, buildings and technologies. All numbers: `tech.rs` and `data.rs`. |
 | 2026-12-15 | Technologies are plain data (`tech.rs`, `TECHS` table of `Effect`s). Owning one adds its effects to the player's `Modifiers` (gather speed per resource, carry capacity, attack/range/armor per `UnitClass`). Sim code reads stats through `World::unit_attack/unit_range/unit_armor` and `Modifiers`, never `UnitStats` directly, so upgrades always apply. A building researches one thing at a time, in parallel with training; cancelling refunds in full. |
 | 2026-12-15 | Combat: each unit has a class (Worker, Infantry, Archer, Cavalry, Siege), an attack type (melee/pierce), melee and pierce armor, and optional bonus damage vs a class. Damage = max(1, attack + upgrades + class bonus − armor of the matching type). Buildings take `building_attack` instead (rams: 40). Rams only auto-acquire buildings, so soldiers must protect them. |
+| 2026-12-15 | Animation and effects are client-only and procedural. Poses (attack strike/wind-up from the cooldown, gather and build swings, hit flash) are rotations of the existing sprite around the feet. `fx.rs` watches the world each frame: units that vanish become fading corpses, destroyed buildings leave rubble and dust, and particles (chimney smoke, walking dust, gather chips, impact sparks) are spawned from orders and `world.effects`. Nothing here may feed back into the sim. |
 
 > Decisions from the earlier planning chat (outside this repository) have not
 > been captured yet. Add them here when available and reconcile the code.
@@ -111,7 +112,7 @@ and targets enemies it has seen (or the mirrored corner when it has seen none).
 3. ~~Tech tiers and upgrades~~ (done: ages, 15 techs)
 4. ~~More units with armor and attack bonuses~~ (done: pikeman, rider, ram); more unit variety and a Castle-like unique unit later
 5. Walls, towers, garrisoning (gives stone a purpose)
-6. Richer animation (attack poses, death), particles, sound
+6. ~~Procedural animation (poses, death, particles)~~ (done); multi-frame sprites, more directions, sound
 7. Save/load and replays (sim is already deterministic)
 8. Lockstep multiplayer
 

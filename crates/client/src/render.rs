@@ -8,6 +8,7 @@ use realms_sim::world::{Entity, EntityKind, Order, World, CARRY_CAPACITY};
 use realms_sim::{EntityId, UnitKind};
 
 use crate::art::{self, Sprite, MILL_HUB};
+use crate::fx;
 use crate::{Action, Button, Camera, Game, Icon, Mode, MINIMAP, PANEL_H, TOP_BAR};
 
 const PANEL_BG: Color = Color::new(0.16, 0.12, 0.08, 0.97);
@@ -23,6 +24,9 @@ pub struct UnitAnim {
     pub facing_left: bool,
     pub walk: f32,
     pub moving: bool,
+    last_hp: f32,
+    /// Seconds of red hit-flash left.
+    pub flash: f32,
 }
 
 pub fn player_color(p: Option<u8>) -> Color {
@@ -89,10 +93,16 @@ fn shadow_text(text: &str, x: f32, y: f32, size: f32, color: Color) {
 
 /// Draws `sprite` so that its anchor lands on `anchor` (world tiles).
 fn draw_sprite(game: &Game, sprite: &Sprite, anchor: WPos, tint: Color, flip: bool) {
+    draw_sprite_rot(game, sprite, anchor, tint, flip, 0.0);
+}
+
+/// Like `draw_sprite`, tilted by `rot` radians (clockwise) around the anchor.
+fn draw_sprite_rot(game: &Game, sprite: &Sprite, anchor: WPos, tint: Color, flip: bool, rot: f32) {
     let t = game.cam.tile_px();
     let tl = game
         .cam
         .to_screen(WPos::new(anchor.x - sprite.ax, anchor.y - sprite.ay));
+    let pivot = game.cam.to_screen(anchor);
     draw_texture_ex(
         &game.art.atlas,
         tl.x,
@@ -102,6 +112,8 @@ fn draw_sprite(game: &Game, sprite: &Sprite, anchor: WPos, tint: Color, flip: bo
             dest_size: Some(vec2(sprite.w * t, sprite.h * t)),
             source: Some(sprite.src),
             flip_x: flip,
+            rotation: rot,
+            pivot: Some(pivot),
             ..Default::default()
         },
     );
@@ -136,6 +148,20 @@ fn draw_sprite_partial(game: &Game, sprite: &Sprite, anchor: WPos, frac: f32, ti
 
 pub fn draw(game: &mut Game) {
     update_anims(game);
+    let dt = get_frame_time().min(0.1);
+    let sim_dt = if game.paused || game.world.winner.is_some() {
+        0.0
+    } else {
+        dt * game.speed()
+    };
+    game.fx.update(&fx::Frame {
+        world: &game.world,
+        anim: &game.anim,
+        cam: &game.cam,
+        me: game.me,
+        reveal: game.reveal_all,
+        sim_dt,
+    });
     game.fog.update(
         &game.world,
         game.me,
@@ -144,7 +170,10 @@ pub fn draw(game: &mut Game) {
     );
     clear_background(Color::new(0.05, 0.06, 0.05, 1.0));
     draw_terrain(game);
+    fx::draw_rubble(&game.fx, &game.cam);
+    draw_corpses(game);
     draw_entities(game);
+    fx::draw_particles(&game.fx, &game.cam);
     game.fog.draw(&game.cam);
     draw_effects(game);
     draw_overlays(game);
@@ -163,8 +192,14 @@ fn update_anims(game: &mut Game) {
         }
         let a = game.anim.entry(e.id).or_insert(UnitAnim {
             last: e.pos,
+            last_hp: e.hp,
             ..Default::default()
         });
+        if a.last_hp > 0.0 && e.hp < a.last_hp - 0.01 {
+            a.flash = 0.18;
+        }
+        a.last_hp = e.hp;
+        a.flash = (a.flash - dt).max(0.0);
         let dx = e.pos.x - a.last.x;
         let moved = e.pos.distance(a.last);
         a.moving = moved > 1e-4;
@@ -566,23 +601,48 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
     } else {
         0.0
     };
-    // Small lunge while attacking or chopping.
-    let working = matches!(
-        e.order,
-        Order::Attack { .. } | Order::Gather { .. } | Order::Build { .. }
-    ) && !anim.moving;
-    let lunge = if working && e.cooldown > 0.0 {
-        let s = k.stats();
-        let phase = e.cooldown / s.cooldown;
-        (phase * std::f32::consts::PI).sin() * 0.04
-    } else if working && e.unit_kind() == Some(UnitKind::Worker) {
-        ((get_time() as f32 * 6.0 + e.id.0 as f32).sin() * 0.5 + 0.5) * 0.03
-    } else {
-        0.0
-    };
+    // Poses: strikes are driven by the attack cooldown (1 right after a hit,
+    // counting down to 0 when ready again); work is a looping swing.
     let dir = if anim.facing_left { -1.0 } else { 1.0 };
+    let time = get_time() as f32;
+    let seed = e.id.0 as f32 * 1.7;
+    let attacking = matches!(e.order, Order::Attack { .. }) && !anim.moving;
+    let gathering = matches!(
+        e.order,
+        Order::Gather {
+            returning: false,
+            ..
+        }
+    ) && !anim.moving;
+    let building = matches!(e.order, Order::Build { .. }) && !anim.moving;
+    let (mut lean, mut lunge) = (0.0f32, 0.0f32);
+    if attacking && e.cooldown > 0.0 {
+        let phase = (e.cooldown / k.stats().cooldown).clamp(0.0, 1.0);
+        let strike = phase.powi(3);
+        let windup = (1.0 - phase).powi(4);
+        match k {
+            UnitKind::Archer => lean = -0.18 * strike + 0.05 * windup,
+            UnitKind::Ram => lunge = 0.28 * strike - 0.06 * windup,
+            UnitKind::Rider => {
+                lean = 0.22 * strike - 0.2 * windup;
+                lunge = 0.1 * strike;
+            }
+            _ => {
+                lean = 0.5 * strike - 0.18 * windup;
+                lunge = 0.06 * strike;
+            }
+        }
+    } else if gathering && k == UnitKind::Worker {
+        lean = 0.3 * (time * 7.0 + seed).sin();
+        lunge = 0.02 * (time * 7.0 + seed).sin().max(0.0);
+    } else if building {
+        lean = 0.25 * (time * 10.0 + seed).sin().abs();
+    }
+    let rot = lean * dir;
     let anchor = WPos::new(e.pos.x + lunge * dir, e.pos.y + 0.12 - bob);
-    draw_sprite(game, sprite, anchor, WHITE, anim.facing_left);
+    let flash = anim.flash / 0.18;
+    let tint = Color::new(1.0, 1.0 - 0.55 * flash, 1.0 - 0.55 * flash, 1.0);
+    draw_sprite_rot(game, sprite, anchor, tint, anim.facing_left, rot);
 
     if let Some((res, amount)) = e.carrying {
         if amount > 0.5 {
@@ -594,6 +654,32 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
             draw_circle(p.x, p.y, s + 1.0, Color::new(0.0, 0.0, 0.0, 0.5));
             draw_circle(p.x, p.y, s, resource_color(res));
         }
+    }
+}
+
+/// Fallen units: topple backwards, lie still, then fade out.
+fn draw_corpses(game: &Game) {
+    for c in &game.fx.corpses {
+        let sprite = &game.art.units[&(c.kind, c.owner, 0)];
+        let fall = (c.age / 0.35).clamp(0.0, 1.0);
+        let eased = 1.0 - (1.0 - fall) * (1.0 - fall);
+        let fade_start = 2.2;
+        let alpha = if c.age > fade_start {
+            1.0 - (c.age - fade_start) / (4.0 - fade_start)
+        } else {
+            1.0
+        };
+        let dir = if c.flip { -1.0 } else { 1.0 };
+        let anchor = WPos::new(c.pos.x, c.pos.y + 0.12);
+        let shade = 1.0 - 0.3 * eased;
+        draw_sprite_rot(
+            game,
+            sprite,
+            anchor,
+            Color::new(shade, shade, shade, alpha.clamp(0.0, 1.0)),
+            c.flip,
+            -dir * 1.45 * eased,
+        );
     }
 }
 

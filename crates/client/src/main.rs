@@ -4,6 +4,7 @@
 //! game goes through `World::issue` as a `Command`, just like the AI.
 
 mod art;
+mod fx;
 mod render;
 
 use macroquad::prelude::*;
@@ -123,6 +124,7 @@ pub struct Game {
     pub minimap: render::Minimap,
     pub art: art::Art,
     pub anim: render::AnimMap,
+    pub fx: fx::Fx,
     pub fog: render::FogLayer,
     /// Show the whole map regardless of fog (`--spectate`, `--nofog`).
     pub reveal_all: bool,
@@ -160,6 +162,7 @@ impl Game {
             minimap,
             art,
             anim: Default::default(),
+            fx: Default::default(),
             fog,
             reveal_all: spectate,
             acc: 0.0,
