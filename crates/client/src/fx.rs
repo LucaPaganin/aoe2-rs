@@ -328,12 +328,10 @@ impl Fx {
                         self.spark(at, z, c, 0.7, 0.55);
                     }
                 }
-                Order::Build { .. } => {
-                    if gen_range(0.0, 1.0) < 5.0 * dt {
-                        let at = WPos::new(e.pos.x + 0.3 * dir, e.pos.y);
-                        self.spark(at, 0.3, Color::new(0.75, 0.6, 0.38, 1.0), 0.7, 0.5);
-                        self.puff(at, 0.1, Color::new(0.75, 0.68, 0.55, 0.3), 0.05, 0.6);
-                    }
+                Order::Build { .. } if gen_range(0.0, 1.0) < 5.0 * dt => {
+                    let at = WPos::new(e.pos.x + 0.3 * dir, e.pos.y);
+                    self.spark(at, 0.3, Color::new(0.75, 0.6, 0.38, 1.0), 0.7, 0.5);
+                    self.puff(at, 0.1, Color::new(0.75, 0.68, 0.55, 0.3), 0.05, 0.6);
                 }
                 _ => {}
             }
