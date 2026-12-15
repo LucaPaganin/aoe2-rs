@@ -26,6 +26,7 @@ crates/sim/      realms-sim: headless, deterministic game logic, zero dependenci
   src/mapgen.rs    procedural 1v1 skirmish map
   src/path.rs      A* (8-dir, no corner cutting, falls back to closest tile)
   src/world.rs     entities, orders, Command API, fixed-tick step()
+  src/vision.rs    fog of war: visible/explored tiles + ghosts of seen buildings
   src/ai.rs        scripted opponent (issues ordinary Commands)
   examples/headless.rs   AI-vs-AI match with per-minute economy report
   tests/ai_match.rs      integration tests (AI matches, determinism)
@@ -49,6 +50,12 @@ crates/client/   realms-client: macroquad window, camera, input, rendering, HUD
   updates. Queries that should include the entity itself must account for this
   (see the population-cap handling in `update_building`).
 - Balance numbers belong in `data.rs`, not scattered through logic.
+- **Fog of war lives in the sim** (`World::vision[player]`), refreshed every 4
+  ticks, so human and AI play by the same rules: attack targets must be seen or
+  remembered (`World::knows`), buildings need explored ground
+  (`can_place_for`), and the AI uses `find_node_known`. Use `World::set_fog(false)`
+  in unit tests that do not care about visibility. The client only *renders*
+  fog; `reveal_all` (`--spectate`, `--nofog`) is a display switch.
 - The client is a thin layer: selection, camera, UI state and drawing only.
 - Art is generated in `art.rs`; new entity kinds need a painter there. Keep
   everything in one atlas (single texture) so drawing stays batched. Sprites

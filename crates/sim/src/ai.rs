@@ -95,7 +95,7 @@ impl AiController {
             if !stock.covers(&cost) {
                 return;
             }
-            let Some(tile) = find_spot(w, kind, near, margin) else {
+            let Some(tile) = find_spot(w, me, kind, near, margin) else {
                 return;
             };
             let Some(builder) = take_builder(busy) else {
@@ -123,7 +123,7 @@ impl AiController {
             );
         }
         if workers.len() >= 5 && count(BuildingKind::LumberCamp) == 0 {
-            if let Some(tree) = w.find_node(ResourceKind::Wood, home, 40.0, None) {
+            if let Some(tree) = w.find_node_known(me, ResourceKind::Wood, home, 40.0) {
                 try_build(
                     BuildingKind::LumberCamp,
                     w.entities[&tree].pos,
@@ -145,7 +145,7 @@ impl AiController {
             );
         }
         if workers.len() >= 12 && count(BuildingKind::MiningCamp) == 0 {
-            if let Some(gold) = w.find_node(ResourceKind::Gold, home, 40.0, None) {
+            if let Some(gold) = w.find_node_known(me, ResourceKind::Gold, home, 40.0) {
                 try_build(
                     BuildingKind::MiningCamp,
                     w.entities[&gold].pos,
@@ -168,7 +168,9 @@ impl AiController {
         }
 
         // Farms once wild food near home is gone.
-        let wild_food_near = w.find_node(ResourceKind::Food, home, 18.0, None).is_some();
+        let wild_food_near = w
+            .find_node_known(me, ResourceKind::Food, home, 18.0)
+            .is_some();
         let food_workers = workers
             .iter()
             .filter(|e| {
@@ -268,7 +270,7 @@ impl AiController {
                 } else {
                     None
                 };
-                if let Some(node) = farm.or_else(|| w.find_node(r, wk.pos, 45.0, None)) {
+                if let Some(node) = farm.or_else(|| w.find_node_known(me, r, wk.pos, 45.0)) {
                     counts[i] += 1.0;
                     cmds.push(Command::Gather {
                         units: vec![wk.id],
@@ -299,14 +301,21 @@ impl AiController {
     }
 }
 
-/// The nearest enemy town hall (or any enemy entity) to attack.
+/// Where to send an attack wave. Only enemies the AI can see, or remembers
+/// seeing, count; with no information it scouts the mirrored corner of the map
+/// (the usual start layout for a 1v1).
 fn enemy_target(w: &World, me: PlayerId, home: Vec2) -> Option<Vec2> {
-    let enemies = w
+    let vision = &w.vision[me as usize];
+    let seen = w
         .entities
         .values()
-        .filter(|e| e.owner.is_some_and(|o| o != me) && e.alive());
+        .filter(|e| e.owner.is_some_and(|o| o != me) && e.alive() && w.is_seen_by(me, e));
+    let remembered = vision
+        .ghosts
+        .values()
+        .filter(|g| g.owner.is_some_and(|o| o != me));
     let mut best: Option<(bool, f32, Vec2)> = None;
-    for e in enemies {
+    for e in seen.chain(remembered) {
         let key = (
             e.building_kind() != Some(BuildingKind::TownHall),
             e.pos.distance(home),
@@ -316,12 +325,21 @@ fn enemy_target(w: &World, me: PlayerId, home: Vec2) -> Option<Vec2> {
             best = Some(key);
         }
     }
-    best.map(|b| b.2)
+    Some(best.map(|b| b.2).unwrap_or(Vec2::new(
+        w.map.width as f32 - home.x,
+        w.map.height as f32 - home.y,
+    )))
 }
 
 /// Searches rings around `near` for a free spot, keeping `margin` free tiles
 /// around the footprint so buildings do not wall each other in.
-fn find_spot(w: &World, kind: BuildingKind, near: Vec2, margin: i32) -> Option<TilePos> {
+fn find_spot(
+    w: &World,
+    me: PlayerId,
+    kind: BuildingKind,
+    near: Vec2,
+    margin: i32,
+) -> Option<TilePos> {
     let size = kind.stats().size;
     let c = TilePos::from_vec(near);
     for r in 2i32..20 {
@@ -337,7 +355,7 @@ fn find_spot(w: &World, kind: BuildingKind, near: Vec2, margin: i32) -> Option<T
                 } else {
                     w.map.is_area_free(rect)
                 };
-                if clear {
+                if clear && w.can_place_for(me, kind, t) {
                     return Some(t);
                 }
             }

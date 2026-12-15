@@ -6,6 +6,7 @@ use crate::data::{BuildingKind, NodeKind, ResourceKind, Stock, UnitKind, FARM_FO
 use crate::map::Map;
 use crate::math::{Rect, TilePos, Vec2};
 use crate::path::find_path;
+use crate::vision::Vision;
 use crate::EntityId;
 
 pub const TICKS_PER_SECOND: u32 = 20;
@@ -13,6 +14,8 @@ pub const DT: f32 = 1.0 / TICKS_PER_SECOND as f32;
 pub const POP_LIMIT: u32 = 200;
 pub const CARRY_CAPACITY: f32 = 10.0;
 pub const MAX_QUEUE: usize = 5;
+/// Visibility is refreshed every this many ticks.
+const VISION_INTERVAL: u64 = 4;
 /// How far a gatherer looks for a new node when its current one runs out.
 const NODE_SEARCH_RADIUS: f32 = 10.0;
 
@@ -138,6 +141,16 @@ impl Entity {
             _ => None,
         }
     }
+    /// How far this entity sees (foundations see little).
+    pub fn vision_radius(&self) -> f32 {
+        match self.kind {
+            EntityKind::Unit(k) => k.stats().sight,
+            EntityKind::Building(k) if self.is_complete() => k.sight(),
+            EntityKind::Building(_) => 3.0,
+            EntityKind::Node(_) => 0.0,
+        }
+    }
+
     pub fn is_complete(&self) -> bool {
         self.progress >= 1.0
     }
@@ -231,6 +244,8 @@ pub struct World {
     pub tick: u64,
     pub effects: Vec<Effect>,
     pub winner: Option<PlayerId>,
+    /// Per-player fog of war state, indexed by player id.
+    pub vision: Vec<Vision>,
     next_id: u32,
 }
 
@@ -246,6 +261,9 @@ impl World {
                 defeated: false,
             })
             .collect();
+        let vision = (0..player_names.len())
+            .map(|_| Vision::new(map.width, map.height, true))
+            .collect();
         Self {
             map,
             entities: BTreeMap::new(),
@@ -253,8 +271,38 @@ impl World {
             tick: 0,
             effects: Vec::new(),
             winner: None,
+            vision,
             next_id: 1,
         }
+    }
+
+    /// Turns fog of war on or off for every player (on by default).
+    pub fn set_fog(&mut self, fog: bool) {
+        for v in &mut self.vision {
+            v.set_fog(fog);
+        }
+        self.update_vision();
+    }
+
+    /// Recomputes what every player can currently see.
+    pub fn update_vision(&mut self) {
+        for (p, v) in self.vision.iter_mut().enumerate() {
+            v.update(p as PlayerId, &self.entities);
+        }
+    }
+
+    /// `e` is owned by `player` or currently in sight of `player`.
+    pub fn is_seen_by(&self, player: PlayerId, e: &Entity) -> bool {
+        e.owner == Some(player) || self.vision[player as usize].rect_visible(e.footprint())
+    }
+
+    /// `player` may target the entity: they see it now or remember a ghost of it.
+    pub fn knows(&self, player: PlayerId, id: EntityId) -> bool {
+        self.vision[player as usize].ghosts.contains_key(&id)
+            || self
+                .entities
+                .get(&id)
+                .is_some_and(|e| self.is_seen_by(player, e))
     }
 
     pub fn elapsed_seconds(&self) -> f32 {
@@ -345,6 +393,13 @@ impl World {
         self.map.is_area_free(self.building_rect(kind, tile))
     }
 
+    /// Like [`can_place`](Self::can_place), and the whole footprint must have
+    /// been explored by `player`.
+    pub fn can_place_for(&self, player: PlayerId, kind: BuildingKind, tile: TilePos) -> bool {
+        self.can_place(kind, tile)
+            && self.vision[player as usize].rect_explored(self.building_rect(kind, tile))
+    }
+
     // ------------------------------------------------------------------
     // Queries
     // ------------------------------------------------------------------
@@ -414,10 +469,34 @@ impl World {
         radius: f32,
         exclude: Option<EntityId>,
     ) -> Option<EntityId> {
+        self.find_node_impl(resource, pos, radius, exclude, None)
+    }
+
+    /// Like [`find_node`](Self::find_node) but only considers nodes on tiles
+    /// that `player` has explored.
+    pub fn find_node_known(
+        &self,
+        player: PlayerId,
+        resource: ResourceKind,
+        pos: Vec2,
+        radius: f32,
+    ) -> Option<EntityId> {
+        self.find_node_impl(resource, pos, radius, None, Some(player))
+    }
+
+    fn find_node_impl(
+        &self,
+        resource: ResourceKind,
+        pos: Vec2,
+        radius: f32,
+        exclude: Option<EntityId>,
+        known_by: Option<PlayerId>,
+    ) -> Option<EntityId> {
         self.entities
             .values()
             .filter(|e| Some(e.id) != exclude && e.alive())
             .filter(|e| e.node_kind().map(|k| k.resource()) == Some(resource))
+            .filter(|e| known_by.is_none_or(|p| self.vision[p as usize].is_explored(e.tile())))
             .map(|e| (e.pos.distance(pos), e))
             .filter(|(d, _)| *d <= radius)
             .filter(|(_, e)| self.node_accessible(e.rect))
@@ -563,7 +642,8 @@ impl World {
                 let valid = self
                     .entities
                     .get(&target)
-                    .is_some_and(|t| t.alive() && t.owner.is_some_and(|o| o != player));
+                    .is_some_and(|t| t.alive() && t.owner.is_some_and(|o| o != player))
+                    && self.knows(player, target);
                 if !valid {
                     return Err(CommandError::InvalidTarget);
                 }
@@ -603,7 +683,7 @@ impl World {
                 if units.is_empty() {
                     return Err(CommandError::NoValidUnits);
                 }
-                if !self.can_place(kind, tile) {
+                if !self.can_place_for(player, kind, tile) {
                     return Err(CommandError::InvalidPlacement);
                 }
                 let cost = kind.stats().cost;
@@ -740,6 +820,9 @@ impl World {
         self.effects.retain(|fx| fx.ttl > 0.0);
 
         self.update_defeat();
+        if self.tick.is_multiple_of(VISION_INTERVAL) {
+            self.update_vision();
+        }
         self.tick += 1;
     }
 
@@ -1125,11 +1208,13 @@ mod tests {
     use super::*;
 
     fn bare_world() -> World {
-        World::new(
+        let mut w = World::new(
             Map::new(40, 40),
             &["A", "B"],
             Stock::new(200, 200, 100, 200),
-        )
+        );
+        w.set_fog(false);
+        w
     }
 
     /// Player B owns a far-away house so the game does not end immediately.
@@ -1308,5 +1393,102 @@ mod tests {
         run(&mut w, 20.0);
         assert!(!w.entities.contains_key(&b));
         assert_eq!(w.winner, Some(0));
+    }
+
+    fn fog_world() -> World {
+        let mut w = World::new(
+            Map::new(60, 60),
+            &["A", "B"],
+            Stock::new(200, 200, 100, 200),
+        );
+        w.spawn_building(0, BuildingKind::House, TilePos::new(2, 2), true)
+            .unwrap();
+        w.spawn_building(1, BuildingKind::House, TilePos::new(56, 56), true)
+            .unwrap();
+        w
+    }
+
+    #[test]
+    fn units_see_radius_and_exploration_persists() {
+        let mut w = fog_world();
+        let scout = w.spawn_unit(0, UnitKind::Worker, Vec2::new(10.5, 10.5));
+        w.update_vision();
+        let v = &w.vision[0];
+        assert!(v.is_visible(TilePos::new(10, 10)));
+        assert!(v.is_visible(TilePos::new(13, 10)));
+        assert!(!v.is_visible(TilePos::new(20, 10)));
+        assert!(!v.is_explored(TilePos::new(20, 10)));
+        // Move away: the old area stays explored but is no longer visible.
+        w.issue(
+            0,
+            Command::Move {
+                units: vec![scout],
+                target: Vec2::new(30.5, 10.5),
+            },
+        )
+        .unwrap();
+        run(&mut w, 15.0);
+        let v = &w.vision[0];
+        assert!(!v.is_visible(TilePos::new(10, 10)));
+        assert!(v.is_explored(TilePos::new(10, 10)));
+        assert!(v.is_visible(w.entities[&scout].tile()));
+    }
+
+    #[test]
+    fn enemy_must_be_seen_to_be_attacked_and_ghosts_are_remembered() {
+        let mut w = fog_world();
+        let soldier = w.spawn_unit(0, UnitKind::Soldier, Vec2::new(30.5, 30.5));
+        let enemy_house = *w
+            .entities
+            .values()
+            .find(|e| e.owner == Some(1))
+            .map(|e| &e.id)
+            .unwrap();
+        w.update_vision();
+        let attack = Command::Attack {
+            units: vec![soldier],
+            target: enemy_house,
+        };
+        assert_eq!(w.issue(0, attack.clone()), Err(CommandError::InvalidTarget));
+        assert!(!w.knows(0, enemy_house));
+
+        // A scout walks up, sees the house, then leaves: a ghost remains.
+        let scout = w.spawn_unit(0, UnitKind::Worker, Vec2::new(53.5, 56.5));
+        w.update_vision();
+        assert!(w.knows(0, enemy_house));
+        w.issue(0, Command::Stop { units: vec![scout] }).unwrap();
+        w.entities.get_mut(&scout).unwrap().pos = Vec2::new(10.5, 40.5);
+        w.update_vision();
+        assert!(!w.is_seen_by(0, &w.entities[&enemy_house]));
+        assert!(w.vision[0].ghosts.contains_key(&enemy_house));
+        assert!(w.issue(0, attack).is_ok());
+
+        // The house vanishes while unseen: the ghost stays until revisited.
+        w.entities.remove(&enemy_house);
+        w.update_vision();
+        assert!(w.vision[0].ghosts.contains_key(&enemy_house));
+        w.entities.get_mut(&scout).unwrap().pos = Vec2::new(53.5, 56.5);
+        w.update_vision();
+        assert!(!w.vision[0].ghosts.contains_key(&enemy_house));
+    }
+
+    #[test]
+    fn building_needs_explored_ground() {
+        let mut w = fog_world();
+        let worker = w.spawn_unit(0, UnitKind::Worker, Vec2::new(5.5, 5.5));
+        w.update_vision();
+        let far = TilePos::new(40, 40);
+        assert!(!w.can_place_for(0, BuildingKind::House, far));
+        let r = w.issue(
+            0,
+            Command::Build {
+                units: vec![worker],
+                kind: BuildingKind::House,
+                tile: far,
+            },
+        );
+        assert_eq!(r, Err(CommandError::InvalidPlacement));
+        assert_eq!(w.players[0].stock.wood, 200);
+        assert!(w.can_place_for(0, BuildingKind::House, TilePos::new(6, 6)));
     }
 }

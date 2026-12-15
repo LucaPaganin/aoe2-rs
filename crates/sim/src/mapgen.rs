@@ -89,11 +89,11 @@ pub fn skirmish(seed: u64, size: i32, names: [&str; 2]) -> World {
 
     // Guaranteed start resources, mirrored in kind and amount for fairness.
     for &c in &centers {
-        let forest_at = around(&mut rng, c, 11.0);
+        let forest_at = around(&mut rng, c, 9.0);
         let mut trees = Vec::new();
         blob(&mut rng, forest_at, 4, 0.85, |t| trees.push(t));
         for t in trees {
-            if dist(t, c) > 7.0 {
+            if dist(t, c) > 6.0 {
                 world.spawn_node(NodeKind::Tree, t);
             }
         }
@@ -145,6 +145,7 @@ pub fn skirmish(seed: u64, size: i32, names: [&str; 2]) -> World {
         }
     }
 
+    world.update_vision();
     world
 }
 

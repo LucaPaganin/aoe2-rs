@@ -117,6 +117,9 @@ pub struct Game {
     pub minimap: render::Minimap,
     pub art: art::Art,
     pub anim: render::AnimMap,
+    pub fog: render::FogLayer,
+    /// Show the whole map regardless of fog (`--spectate`, `--nofog`).
+    pub reveal_all: bool,
     acc: f32,
     last_middle: Option<Vec2>,
 }
@@ -133,6 +136,7 @@ impl Game {
         }
         let minimap = render::Minimap::new(&world);
         let art = art::Art::new(&world);
+        let fog = render::FogLayer::new(&world);
         Self {
             world,
             ai: AiController::new(1),
@@ -150,6 +154,8 @@ impl Game {
             minimap,
             art,
             anim: Default::default(),
+            fog,
+            reveal_all: spectate,
             acc: 0.0,
             last_middle: None,
         }
@@ -213,12 +219,27 @@ impl Game {
             .world
             .entities
             .values()
-            .filter(|e| e.unit_kind().is_some())
+            .filter(|e| e.unit_kind().is_some() && self.sees(e))
             .map(|e| (e.pos.distance(p), e.id))
             .filter(|(d, _)| *d < 0.45)
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, id)| id);
-        unit.or_else(|| self.world.map.occupant(TilePos::from_vec(p)))
+        unit.or_else(|| {
+            self.world
+                .map
+                .occupant(TilePos::from_vec(p))
+                .filter(|&id| self.knows(id))
+        })
+    }
+
+    /// The entity is visible to the player (or the whole map is revealed).
+    pub fn sees(&self, e: &realms_sim::Entity) -> bool {
+        self.reveal_all || self.world.is_seen_by(self.me, e)
+    }
+
+    /// The player sees the entity now or remembers it as a ghost.
+    pub fn knows(&self, id: EntityId) -> bool {
+        self.reveal_all || self.world.knows(self.me, id)
     }
 
     /// Context-sensitive buttons for the current selection.
@@ -638,8 +659,13 @@ impl Game {
         }
 
         let world = &self.world;
-        self.selection
-            .retain(|id| world.entities.get(id).is_some_and(|e| e.alive()));
+        let (me, reveal) = (self.me, self.reveal_all);
+        self.selection.retain(|id| {
+            world
+                .entities
+                .get(id)
+                .is_some_and(|e| e.alive() && (reveal || world.knows(me, e.id)))
+        });
         for m in &mut self.markers {
             m.ttl -= dt;
         }
@@ -668,7 +694,7 @@ fn window_conf() -> Conf {
 
 #[macroquad::main(window_conf)]
 async fn main() {
-    // Usage: ferrum-realms [seed] [--spectate] [--speed N] [--zoom Z]
+    // Usage: ferrum-realms [seed] [--spectate] [--fog] [--nofog] [--speed N] [--zoom Z]
     let args: Vec<String> = std::env::args().skip(1).collect();
     let seed = args
         .iter()
@@ -676,6 +702,12 @@ async fn main() {
         .unwrap_or_else(|| macroquad::miniquad::date::now() as u64);
     let spectate = args.iter().any(|a| a == "--spectate");
     let mut game = Game::new(seed, spectate);
+    if args.iter().any(|a| a == "--nofog") {
+        game.reveal_all = true;
+    }
+    if args.iter().any(|a| a == "--fog") {
+        game.reveal_all = false; // spectate with fog, seeing what player 0 sees
+    }
     if let Some(z) = args
         .iter()
         .position(|a| a == "--zoom")

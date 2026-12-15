@@ -11,6 +11,7 @@ pub mod mapgen;
 pub mod math;
 pub mod path;
 pub mod rng;
+pub mod vision;
 pub mod world;
 
 /// Stable identifier of any entity (unit, building or resource node).

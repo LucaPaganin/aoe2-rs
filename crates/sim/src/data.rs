@@ -130,7 +130,7 @@ const WORKER: UnitStats = UnitStats {
     building_attack: 1.0,
     range: 1,
     cooldown: 1.5,
-    sight: 4.0,
+    sight: 5.0,
     cost: Stock::new(50, 0, 0, 0),
     train_time: 8.0,
 };
@@ -200,6 +200,16 @@ pub struct BuildingStats {
 }
 
 impl BuildingKind {
+    /// How far a completed building sees, in tiles.
+    pub fn sight(self) -> f32 {
+        match self {
+            Self::TownHall => 10.0,
+            Self::Barracks => 7.0,
+            Self::House | Self::Mill | Self::LumberCamp | Self::MiningCamp => 5.0,
+            Self::Farm => 4.0,
+        }
+    }
+
     pub const ALL: [BuildingKind; 7] = [
         Self::House,
         Self::Farm,

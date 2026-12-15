@@ -136,9 +136,16 @@ fn draw_sprite_partial(game: &Game, sprite: &Sprite, anchor: WPos, frac: f32, ti
 
 pub fn draw(game: &mut Game) {
     update_anims(game);
+    game.fog.update(
+        &game.world,
+        game.me,
+        game.reveal_all,
+        get_frame_time().min(0.1),
+    );
     clear_background(Color::new(0.05, 0.06, 0.05, 1.0));
     draw_terrain(game);
     draw_entities(game);
+    game.fog.draw(&game.cam);
     draw_effects(game);
     draw_overlays(game);
     draw_top_bar(game);
@@ -234,25 +241,38 @@ fn draw_entities(game: &Game) {
     let t = cam.tile_px();
     let world = &game.world;
 
-    // Painter's algorithm: flat farms first, then everything by its base line.
-    let mut list: Vec<(f32, &Entity)> = world
+    // What the player can see right now, plus last-seen ghosts of buildings and
+    // resources that are currently hidden by the fog.
+    let real = world
         .entities
         .values()
-        .filter(|e| on_screen(cam.to_screen(e.pos), t * 3.0))
-        .map(|e| {
+        .filter(|e| game.sees(e))
+        .map(|e| (e, false));
+    let remembered = (!game.reveal_all)
+        .then(|| &world.vision[game.me as usize].ghosts)
+        .into_iter()
+        .flat_map(|g| g.values())
+        .filter(|g| !world.entities.get(&g.id).is_some_and(|e| game.sees(e)))
+        .map(|g| (g, true));
+
+    // Painter's algorithm: flat farms first, then everything by its base line.
+    let mut list: Vec<(f32, &Entity, bool)> = real
+        .chain(remembered)
+        .filter(|(e, _)| on_screen(cam.to_screen(e.pos), t * 3.0))
+        .map(|(e, ghost)| {
             let key = match e.kind {
                 EntityKind::Building(BuildingKind::Farm) => -1.0,
                 EntityKind::Building(_) => (e.rect.y + e.rect.h) as f32 - 0.05,
                 EntityKind::Node(_) => e.pos.y + 0.3,
                 EntityKind::Unit(_) => e.pos.y + 0.3,
             };
-            (key, e)
+            (key, e, ghost)
         })
         .collect();
     list.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.id.cmp(&b.1.id)));
 
     // Ground decorations (selection rings, shadows) under everything.
-    for (_, e) in &list {
+    for (_, e, _) in &list {
         let selected = game.selection.contains(&e.id);
         match e.kind {
             EntityKind::Unit(_) => {
@@ -330,7 +350,7 @@ fn draw_entities(game: &Game) {
         }
     }
 
-    for (_, e) in &list {
+    for (_, e, _) in &list {
         match e.kind {
             EntityKind::Node(k) => draw_node(game, e, k),
             EntityKind::Building(k) => draw_building(game, e, k),
@@ -339,7 +359,10 @@ fn draw_entities(game: &Game) {
     }
 
     // Bars and rally flags on top of all sprites.
-    for (_, e) in &list {
+    for (_, e, ghost) in &list {
+        if *ghost {
+            continue; // remembered structures show no live status
+        }
         let selected = game.selection.contains(&e.id);
         match e.kind {
             EntityKind::Unit(_) => {
@@ -566,7 +589,14 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
 fn draw_effects(game: &Game) {
     let cam = &game.cam;
     let t = cam.tile_px();
+    let vision = &game.world.vision[game.me as usize];
     for fx in &game.world.effects {
+        if !game.reveal_all
+            && !vision.is_visible(TilePos::from_vec(fx.from))
+            && !vision.is_visible(TilePos::from_vec(fx.to))
+        {
+            continue;
+        }
         let a = cam.to_screen(fx.from);
         let b = cam.to_screen(fx.to);
         let k = 1.0 - fx.ttl / 0.25;
@@ -644,7 +674,7 @@ fn draw_overlays(game: &Game) {
     }
     if let Mode::Place(kind) = game.mode {
         let tile = game.placement_tile(kind);
-        let ok = game.world.can_place(kind, tile);
+        let ok = game.world.can_place_for(game.me, kind, tile);
         let size = kind.stats().size;
         let s = game.cam.to_screen(WPos::new(tile.x as f32, tile.y as f32));
         let c = if ok {
@@ -849,7 +879,9 @@ fn draw_panel(game: &mut Game) {
                 );
             }
             y += 24.0;
-            if e.node_kind().is_some() {
+            if !game.sees(e) {
+                draw_text("Out of sight - last seen", tx, y, 18.0, LIGHTGRAY);
+            } else if e.node_kind().is_some() {
                 draw_text(format!("Remaining: {:.0}", e.amount), tx, y, 20.0, WHITE);
             } else {
                 draw_text(
@@ -977,7 +1009,8 @@ fn draw_panel(game: &mut Game) {
         draw_text(b.key_name, r.x + r.w - 14.0, r.y + 15.0, 15.0, YELLOW);
     }
 
-    game.minimap.draw(&game.world, &game.cam);
+    game.minimap
+        .draw(&game.world, &game.cam, game.me, game.reveal_all);
 
     if let Some((msg, _)) = &game.message {
         let d = measure_text(msg, None, 26, 1.0);
@@ -1056,34 +1089,50 @@ impl Minimap {
         })
     }
 
-    fn refresh(&mut self, world: &World) {
+    fn refresh(&mut self, world: &World, me: u8, reveal: bool) {
+        let vision = &world.vision[me as usize];
         for y in 0..world.map.height {
             for x in 0..world.map.width {
-                let c = match world.map.terrain(TilePos::new(x, y)) {
-                    Terrain::Water => Color::new(0.2, 0.4, 0.65, 1.0),
-                    Terrain::Grass => Color::new(0.33, 0.5, 0.24, 1.0),
+                let t = TilePos::new(x, y);
+                let c = if reveal || vision.is_visible(t) {
+                    minimap_terrain(world, t, 1.0)
+                } else if vision.is_explored(t) {
+                    minimap_terrain(world, t, 0.55)
+                } else {
+                    Color::new(0.02, 0.03, 0.05, 1.0)
                 };
                 self.image.set_pixel(x as u32, y as u32, c);
             }
         }
-        for e in world.entities.values() {
+        let mut paint = |e: &Entity, dim: f32| {
             let c = match e.kind {
                 EntityKind::Node(NodeKind::Tree) => Color::new(0.12, 0.3, 0.12, 1.0),
                 EntityKind::Node(k) => resource_color(k.resource()),
                 _ => player_color(e.owner),
             };
+            let c = darker(c, dim);
             for t in e.footprint().tiles() {
                 if world.map.in_bounds(t) {
                     self.image.set_pixel(t.x as u32, t.y as u32, c);
                 }
             }
+        };
+        if !reveal {
+            for g in vision.ghosts.values() {
+                paint(g, 0.6);
+            }
+        }
+        for e in world.entities.values() {
+            if reveal || world.is_seen_by(me, e) {
+                paint(e, 1.0);
+            }
         }
         self.texture.update(&self.image);
     }
 
-    pub fn draw(&mut self, world: &World, cam: &Camera) {
+    pub fn draw(&mut self, world: &World, cam: &Camera, me: u8, reveal: bool) {
         if self.frame.is_multiple_of(10) {
-            self.refresh(world);
+            self.refresh(world, me, reveal);
         }
         self.frame = self.frame.wrapping_add(1);
         let r = Self::rect();
@@ -1112,3 +1161,97 @@ impl Minimap {
 
 /// Keeps `EntityId` in the public signature used by main.rs.
 pub type AnimMap = std::collections::HashMap<EntityId, UnitAnim>;
+
+fn minimap_terrain(world: &World, t: TilePos, dim: f32) -> Color {
+    let c = match world.map.terrain(t) {
+        Terrain::Water => Color::new(0.2, 0.4, 0.65, 1.0),
+        Terrain::Grass => Color::new(0.33, 0.5, 0.24, 1.0),
+    };
+    darker(c, dim)
+}
+
+/// Darkness over the map: black where unexplored, dim where explored but not
+/// currently visible. Kept at tile resolution, faded over time and scaled up
+/// with bilinear filtering for soft edges.
+pub struct FogLayer {
+    w: usize,
+    h: usize,
+    alpha: Vec<f32>,
+    image: Image,
+    texture: Texture2D,
+}
+
+const FOG_COLOR: (f32, f32, f32) = (0.015, 0.02, 0.04);
+const FOG_UNEXPLORED: f32 = 1.0;
+const FOG_EXPLORED: f32 = 0.5;
+
+impl FogLayer {
+    pub fn new(world: &World) -> Self {
+        let (w, h) = (world.map.width as usize, world.map.height as usize);
+        let image = Image::gen_image_color(w as u16, h as u16, BLACK);
+        let texture = Texture2D::from_image(&image);
+        texture.set_filter(FilterMode::Linear);
+        Self {
+            w,
+            h,
+            alpha: vec![FOG_UNEXPLORED; w * h],
+            image,
+            texture,
+        }
+    }
+
+    pub fn update(&mut self, world: &World, me: u8, reveal: bool, dt: f32) {
+        let vision = &world.vision[me as usize];
+        let k = 1.0 - (-dt * 8.0).exp();
+        for y in 0..self.h {
+            for x in 0..self.w {
+                let t = TilePos::new(x as i32, y as i32);
+                let target = if reveal || vision.is_visible(t) {
+                    0.0
+                } else if vision.is_explored(t) {
+                    FOG_EXPLORED
+                } else {
+                    FOG_UNEXPLORED
+                };
+                let a = &mut self.alpha[y * self.w + x];
+                *a += (target - *a) * k;
+            }
+        }
+        // Soften the tile mask with a 3x3 box blur so edges look organic.
+        for y in 0..self.h {
+            for x in 0..self.w {
+                let (mut sum, mut n) = (0.0, 0.0);
+                for dy in -1i32..=1 {
+                    for dx in -1i32..=1 {
+                        let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                        if nx >= 0 && ny >= 0 && (nx as usize) < self.w && (ny as usize) < self.h {
+                            sum += self.alpha[ny as usize * self.w + nx as usize];
+                            n += 1.0;
+                        }
+                    }
+                }
+                self.image.set_pixel(
+                    x as u32,
+                    y as u32,
+                    Color::new(FOG_COLOR.0, FOG_COLOR.1, FOG_COLOR.2, sum / n),
+                );
+            }
+        }
+        self.texture.update(&self.image);
+    }
+
+    pub fn draw(&self, cam: &Camera) {
+        let t = cam.tile_px();
+        let tl = cam.to_screen(WPos::new(0.0, 0.0));
+        draw_texture_ex(
+            &self.texture,
+            tl.x,
+            tl.y,
+            WHITE,
+            DrawTextureParams {
+                dest_size: Some(vec2(self.w as f32 * t, self.h as f32 * t)),
+                ..Default::default()
+            },
+        );
+    }
+}

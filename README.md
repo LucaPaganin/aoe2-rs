@@ -10,6 +10,7 @@ procedurally generated map.
 
 ![screenshot](docs/screenshot.png)
 ![overview](docs/screenshot-overview.png)
+![fog of war](docs/screenshot-fog.png)
 
 ## Running
 
@@ -18,6 +19,8 @@ cargo run --release -p realms-client            # random map
 cargo run --release -p realms-client -- 42      # fixed seed
 cargo run --release -p realms-client -- 42 --spectate --speed 3   # watch AI vs AI
 cargo run --release -p realms-client -- 42 --zoom 2               # start zoomed in
+cargo run --release -p realms-client -- 42 --nofog                # reveal the whole map
+cargo run --release -p realms-client -- 42 --spectate --fog       # AI vs AI through player 0's fog
 ```
 
 Headless AI-vs-AI match with a per-minute economy report:
@@ -43,6 +46,11 @@ cargo run --release -p realms-sim --example headless -- <seed> <minutes>
 
 You win when the rival has no units or buildings left.
 
+The map starts in darkness. Your units and buildings reveal the area around
+them; ground you have seen stays visible but dimmed, and enemy buildings you
+have seen are remembered as they were last seen. You can only build on ground
+you have explored and only attack what you can see or remember.
+
 ## Game content (v0.1)
 
 - **Resources:** food (berry bushes, farms), wood (trees), gold and stone (mines).
@@ -65,6 +73,7 @@ crates/
     map.rs      terrain + occupancy grid
     mapgen.rs   procedural skirmish map
     path.rs     A* (8 directions, falls back to closest reachable tile)
+    vision.rs   fog of war: visible/explored tiles and remembered ghosts
     world.rs    entities, orders, commands, fixed 20 Hz tick
     ai.rs       scripted opponent, issues ordinary Commands
   client/   realms-client: macroquad window, camera, input, rendering, HUD
@@ -81,7 +90,7 @@ multiplayer and replays straightforward later.
 
 Ideas for the next steps, roughly in order:
 
-1. Fog of war and line of sight
+1. Line of sight blocked by forests and terrain (fog of war itself is in)
 2. Unit collision / separation and smarter group movement
 3. Ages (tech progression) and upgrades at a Blacksmith-style building
 4. More units (cavalry, siege) with attack bonuses and armor
