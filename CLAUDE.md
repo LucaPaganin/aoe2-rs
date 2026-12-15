@@ -50,6 +50,10 @@ crates/client/   realms-client: macroquad window, camera, input, rendering, HUD
   updates. Queries that should include the entity itself must account for this
   (see the population-cap handling in `update_building`).
 - Balance numbers belong in `data.rs`, not scattered through logic.
+- Unit collision is soft separation at the end of `step()` (`separate_units`).
+  Keep it deterministic (sorted sweep, stable tie-breaks) and keep the rule that
+  walking units are never pushed backwards; a livelock at destination edges
+  appeared without it.
 - **Fog of war lives in the sim** (`World::vision[player]`), refreshed every 4
   ticks, so human and AI play by the same rules: attack targets must be seen or
   remembered (`World::knows`), buildings need explored ground

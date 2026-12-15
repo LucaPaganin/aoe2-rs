@@ -91,7 +91,7 @@ multiplayer and replays straightforward later.
 Ideas for the next steps, roughly in order:
 
 1. Line of sight blocked by forests and terrain (fog of war itself is in)
-2. Unit collision / separation and smarter group movement
+2. Formations and smarter group movement (soft unit collision is in)
 3. Ages (tech progression) and upgrades at a Blacksmith-style building
 4. More units (cavalry, siege) with attack bonuses and armor
 5. Walls, towers and garrisoning
