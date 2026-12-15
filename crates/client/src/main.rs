@@ -123,6 +123,8 @@ pub struct Game {
     pub seed: u64,
     pub cam: Camera,
     pub selection: Vec<EntityId>,
+    /// Control groups on the number keys (Ctrl+n assigns, n recalls).
+    pub groups: [Vec<EntityId>; 10],
     pub drag_start: Option<Vec2>,
     pub mode: Mode,
     pub speed_idx: usize,
@@ -171,6 +173,7 @@ impl Game {
             seed,
             cam,
             selection: Vec::new(),
+            groups: Default::default(),
             drag_start: None,
             mode: Mode::Normal,
             speed_idx: 0,
@@ -785,6 +788,46 @@ impl Game {
         }
         if speed_ok && (is_key_pressed(KeyCode::Minus) || is_key_pressed(KeyCode::KpSubtract)) {
             self.speed_idx = self.speed_idx.saturating_sub(1);
+        }
+        let ctrl = is_key_down(KeyCode::LeftControl)
+            || is_key_down(KeyCode::RightControl)
+            || is_key_down(KeyCode::LeftSuper);
+        const DIGITS: [KeyCode; 10] = [
+            KeyCode::Key0,
+            KeyCode::Key1,
+            KeyCode::Key2,
+            KeyCode::Key3,
+            KeyCode::Key4,
+            KeyCode::Key5,
+            KeyCode::Key6,
+            KeyCode::Key7,
+            KeyCode::Key8,
+            KeyCode::Key9,
+        ];
+        for (n, key) in DIGITS.iter().enumerate() {
+            if !is_key_pressed(*key) {
+                continue;
+            }
+            if ctrl {
+                self.groups[n] = self.selection.clone();
+            } else {
+                let alive: Vec<EntityId> = self.groups[n]
+                    .iter()
+                    .copied()
+                    .filter(|id| self.world.entities.contains_key(id))
+                    .collect();
+                self.groups[n] = alive.clone();
+                if !alive.is_empty() {
+                    // Pressing the same group twice centres the camera on it.
+                    if alive == self.selection {
+                        if let Some(e) = self.world.entities.get(&alive[0]) {
+                            let p = e.pos;
+                            self.cam.center_on(p);
+                        }
+                    }
+                    self.selection = alive;
+                }
+            }
         }
         if is_key_pressed(KeyCode::Period) {
             self.select_idle_worker();

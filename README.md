@@ -50,6 +50,7 @@ cargo run --release -p realms-sim --example headless -- <seed> <minutes>
 | `Q` `W` `E` (building selected) | Train units; `X` cancels the last one, `R` sets the rally point |
 | `T` `Y` `U` `I` `O` `P` `G` `J` (building selected) | Research the age or technologies listed on the buttons; `C` cancels the research. Hover a button for details |
 | `A` / `S` | Attack-move / stop |
+| `Ctrl`+`1`-`9` / `1`-`9` | Assign / recall a control group (twice = centre the camera) |
 | `.` | Cycle idle workers |
 | `F5` | Save the game to `ferrum-save.txt` (single player) |
 | `Space` | Centre on your Town Hall |
@@ -107,7 +108,7 @@ multiplayer and replays straightforward later.
 Ideas for the next steps, roughly in order:
 
 1. ~~Line of sight blocked by forests~~ (done)
-2. Formations and smarter group movement (soft unit collision is in)
+2. ~~Formations and group movement~~ (done: battle line, slowest-unit pace, control groups)
 3. ~~Ages and upgrades~~ (done)
 4. ~~Cavalry, siege, armor and attack bonuses~~ (done); towers and a stronger, adaptive AI next
 5. Walls, towers and garrisoning

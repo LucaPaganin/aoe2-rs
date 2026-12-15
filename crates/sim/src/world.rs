@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use crate::data::{AttackType, BuildingKind, NodeKind, ResourceKind, Stock, UnitKind, FARM_FOOD};
+use crate::data::{
+    AttackType, BuildingKind, NodeKind, ResourceKind, Stock, UnitClass, UnitKind, FARM_FOOD,
+};
 use crate::map::Map;
 use crate::math::{Rect, TilePos, Vec2};
 use crate::path::find_path;
@@ -94,6 +96,8 @@ pub struct Entity {
     path_goal: Option<(Rect, i32)>,
     pub carrying: Option<(ResourceKind, f32)>,
     pub cooldown: f32,
+    /// Speed limit shared by a group that was ordered to move together.
+    pub pace: Option<f32>,
 
     // --- buildings and nodes ---
     pub rect: Rect,
@@ -124,6 +128,7 @@ impl Entity {
             path_goal: None,
             carrying: None,
             cooldown: 0.0,
+            pace: None,
             rect,
             progress: 1.0,
             queue: VecDeque::new(),
@@ -184,6 +189,7 @@ impl Entity {
     }
     fn set_order(&mut self, order: Order) {
         self.order = order;
+        self.pace = None;
         self.path.clear();
         self.path_goal = None;
     }
@@ -691,43 +697,76 @@ impl World {
             .collect()
     }
 
-    /// Distinct walkable tiles around `target`, one per unit, so groups spread out.
-    fn formation(&self, target: Vec2, n: usize) -> Vec<Vec2> {
+    /// Battle line facing the march direction: infantry in front, then
+    /// cavalry and siege, archers and workers behind. Within a rank units keep
+    /// their left-to-right order so paths do not cross.
+    fn formation_slots(&self, units: &[EntityId], target: Vec2) -> Vec<(EntityId, Vec2)> {
+        let n = units.len();
         if n <= 1 {
-            return vec![target; n];
+            return units.iter().map(|&u| (u, target)).collect();
         }
-        let Some(start) = self.map.nearest_walkable(TilePos::from_vec(target), 8) else {
-            return vec![target; n];
+        let pos = |id: &EntityId| self.entities[id].pos;
+        let centre = units.iter().fold(Vec2::new(0.0, 0.0), |a, u| a + pos(u)) * (1.0 / n as f32);
+        let mut dir = target - centre;
+        dir = if dir.length() < 0.5 {
+            Vec2::new(0.0, 1.0)
+        } else {
+            dir * (1.0 / dir.length())
         };
-        let mut seen = std::collections::HashSet::new();
-        let mut queue = VecDeque::from([start]);
-        seen.insert(start);
+        let perp = Vec2::new(-dir.y, dir.x);
+        let role = |id: &EntityId| match self.entities[id].unit_kind().map(|k| k.stats().class) {
+            Some(UnitClass::Infantry) => 0,
+            Some(UnitClass::Cavalry) | Some(UnitClass::Siege) => 1,
+            Some(UnitClass::Archer) => 2,
+            _ => 3,
+        };
+        let mut order: Vec<EntityId> = units.to_vec();
+        order.sort_by_key(|id| (role(id), *id));
+        let cols = ((n as f32 * 2.0).sqrt().ceil() as usize).max(2);
+        let spacing = 0.95;
+        let mut used: Vec<TilePos> = Vec::new();
         let mut out = Vec::with_capacity(n);
-        while let Some(t) = queue.pop_front() {
-            out.push(t.center());
-            if out.len() == n {
-                break;
+        for (rank, chunk) in order.chunks(cols).enumerate() {
+            let mut chunk: Vec<EntityId> = chunk.to_vec();
+            chunk.sort_by(|a, b| {
+                let (la, lb) = (pos(a).dot(perp), pos(b).dot(perp));
+                la.total_cmp(&lb).then(a.cmp(b))
+            });
+            for (col, id) in chunk.iter().enumerate() {
+                let lateral = (col as f32 - (chunk.len() as f32 - 1.0) / 2.0) * spacing;
+                let slot = target + perp * lateral - dir * (rank as f32 * spacing);
+                let spot = self.free_spot_near(slot, &used).unwrap_or(target);
+                used.push(TilePos::from_vec(spot));
+                out.push((*id, spot));
             }
-            for (dx, dy) in [
-                (1, 0),
-                (-1, 0),
-                (0, 1),
-                (0, -1),
-                (1, 1),
-                (-1, 1),
-                (1, -1),
-                (-1, -1),
-            ] {
-                let nt = TilePos::new(t.x + dx, t.y + dy);
-                if self.map.is_walkable(nt) && seen.insert(nt) {
-                    queue.push_back(nt);
-                }
-            }
-        }
-        while out.len() < n {
-            out.push(target);
         }
         out
+    }
+
+    /// Nearest walkable tile centre to `p` that is not in `used`.
+    fn free_spot_near(&self, p: Vec2, used: &[TilePos]) -> Option<Vec2> {
+        let c = TilePos::from_vec(p);
+        for r in 0..=5i32 {
+            let mut best: Option<(f32, TilePos)> = None;
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    if dx.abs() != r && dy.abs() != r {
+                        continue;
+                    }
+                    let t = TilePos::new(c.x + dx, c.y + dy);
+                    if self.map.is_walkable(t) && !used.contains(&t) {
+                        let d = t.center().distance(p);
+                        if best.is_none_or(|(bd, _)| d < bd) {
+                            best = Some((d, t));
+                        }
+                    }
+                }
+            }
+            if let Some((_, t)) = best {
+                return Some(t.center());
+            }
+        }
+        None
     }
 
     pub fn issue(&mut self, player: PlayerId, cmd: Command) -> Result<(), CommandError> {
@@ -767,14 +806,25 @@ impl World {
                 if units.is_empty() {
                     return Err(CommandError::NoValidUnits);
                 }
-                let spots = self.formation(target, units.len());
-                for (id, spot) in units.iter().zip(spots) {
+                // March at the pace of the slowest unit so the formation arrives together.
+                let pace = (units.len() > 1)
+                    .then(|| {
+                        units
+                            .iter()
+                            .filter_map(|id| self.entities[id].unit_kind())
+                            .map(|k| k.stats().speed)
+                            .fold(f32::MAX, f32::min)
+                    })
+                    .filter(|p| *p < f32::MAX);
+                for (id, spot) in self.formation_slots(&units, target) {
                     let order = if attack {
                         Order::AttackMove { target: spot }
                     } else {
                         Order::Move { target: spot }
                     };
-                    self.entities.get_mut(id).unwrap().set_order(order);
+                    let e = self.entities.get_mut(&id).unwrap();
+                    e.set_order(order);
+                    e.pace = pace;
                 }
             }
             Command::Attack { units, target } => {
@@ -1522,6 +1572,7 @@ impl World {
     }
 
     fn follow_path(&self, e: &mut Entity, speed: f32) {
+        let speed = e.pace.map_or(speed, |p| speed.min(p));
         let mut budget = speed * DT;
         while budget > 0.0 {
             let Some(&next) = e.path.last() else { break };
@@ -2618,5 +2669,80 @@ mod tests {
         w.spawn_unit(0, UnitKind::Soldier, Vec2::new(10.5, 20.5));
         w.update_vision();
         assert!(w.vision[0].is_visible(TilePos::new(12, 20)));
+    }
+
+    // ------------------------------------------------------------------
+    // Formations
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn group_marches_in_a_line_with_infantry_in_front() {
+        let mut w = world();
+        let mut ids = Vec::new();
+        for i in 0..4 {
+            ids.push(w.spawn_unit(0, UnitKind::Archer, Vec2::new(5.5, 10.5 + i as f32)));
+            ids.push(w.spawn_unit(0, UnitKind::Soldier, Vec2::new(6.5, 10.5 + i as f32)));
+        }
+        let target = Vec2::new(30.5, 12.5);
+        w.issue(
+            0,
+            Command::Move {
+                units: ids.clone(),
+                target,
+            },
+        )
+        .unwrap();
+        let slot = |id: &EntityId| match w.entities[id].order {
+            Order::Move { target } => target,
+            _ => panic!("not moving"),
+        };
+        // Marching east: soldiers' slots are further east (in front) than archers'.
+        let front = ids
+            .iter()
+            .filter(|i| w.entities[i].unit_kind() == Some(UnitKind::Soldier));
+        let back = ids
+            .iter()
+            .filter(|i| w.entities[i].unit_kind() == Some(UnitKind::Archer));
+        let avg = |it: &mut dyn Iterator<Item = &EntityId>| {
+            let v: Vec<f32> = it.map(|i| slot(i).x).collect();
+            v.iter().sum::<f32>() / v.len() as f32
+        };
+        assert!(avg(&mut front.clone()) > avg(&mut back.clone()) + 0.5);
+        // All slots are distinct tiles.
+        let mut tiles: Vec<TilePos> = ids.iter().map(|i| TilePos::from_vec(slot(i))).collect();
+        tiles.sort();
+        tiles.dedup();
+        assert_eq!(tiles.len(), ids.len());
+    }
+
+    #[test]
+    fn mixed_group_walks_at_the_slowest_pace() {
+        let mut w = world();
+        let rider = w.spawn_unit(0, UnitKind::Rider, Vec2::new(5.5, 10.5));
+        let ram = w.spawn_unit(0, UnitKind::Ram, Vec2::new(5.5, 12.5));
+        w.issue(
+            0,
+            Command::Move {
+                units: vec![rider, ram],
+                target: Vec2::new(30.5, 11.5),
+            },
+        )
+        .unwrap();
+        run(&mut w, 5.0);
+        let (a, b) = (w.entities[&rider].pos.x, w.entities[&ram].pos.x);
+        assert!((a - b).abs() < 1.0, "rider {a} vs ram {b}");
+        // A lone rider is not slowed.
+        let mut w = world();
+        let lone = w.spawn_unit(0, UnitKind::Rider, Vec2::new(5.5, 10.5));
+        w.issue(
+            0,
+            Command::Move {
+                units: vec![lone],
+                target: Vec2::new(30.5, 11.5),
+            },
+        )
+        .unwrap();
+        run(&mut w, 5.0);
+        assert!(w.entities[&lone].pos.x > a + 3.0);
     }
 }
