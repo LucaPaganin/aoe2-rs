@@ -9,8 +9,70 @@ use crate::world::{
 };
 use crate::EntityId;
 
-const THINK_EVERY: u64 = (TICKS_PER_SECOND / 2) as u64;
-const MAX_WORKERS: usize = 22;
+/// Enemy units closer than this to the Town Hall trigger a defence.
+const DEFENSE_RADIUS: f32 = 22.0;
+
+/// How well the scripted opponent plays. Harder levels think more often, keep
+/// a bigger economy and attack sooner; they never get free resources.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Difficulty {
+    Easy,
+    #[default]
+    Normal,
+    Hard,
+}
+
+impl Difficulty {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "easy" => Some(Self::Easy),
+            "normal" => Some(Self::Normal),
+            "hard" => Some(Self::Hard),
+            _ => None,
+        }
+    }
+
+    fn think_every(self) -> u64 {
+        let t = TICKS_PER_SECOND as u64;
+        match self {
+            Self::Easy => t * 5,
+            Self::Normal => t / 2,
+            Self::Hard => t / 4,
+        }
+    }
+
+    fn max_workers(self) -> usize {
+        match self {
+            Self::Easy => 12,
+            Self::Normal | Self::Hard => 22,
+        }
+    }
+
+    /// Army size that triggers the first attack.
+    fn first_wave(self) -> usize {
+        match self {
+            Self::Easy => 30,
+            Self::Normal => 12,
+            Self::Hard => 10,
+        }
+    }
+
+    /// Workers needed before the AI starts the next age.
+    fn age_up_workers(self, next: Age) -> usize {
+        match (self, next) {
+            (Self::Easy, _) => 99,
+            (Self::Hard, Age::Iron) => 12,
+            (Self::Hard, _) => 16,
+            (_, Age::Iron) => 14,
+            _ => 18,
+        }
+    }
+
+    /// Easy never researches technologies or builds towers.
+    fn advanced(self) -> bool {
+        self != Self::Easy
+    }
+}
 
 /// Order in which the AI researches technologies. Economy first, then
 /// military upgrades once it has an army worth upgrading.
@@ -34,6 +96,7 @@ const TECH_PRIORITY: [Tech; 15] = [
 
 pub struct AiController {
     pub player: PlayerId,
+    pub difficulty: Difficulty,
     next_think: u64,
     wave_size: usize,
     next_military: usize,
@@ -41,10 +104,15 @@ pub struct AiController {
 
 impl AiController {
     pub fn new(player: PlayerId) -> Self {
+        Self::with_difficulty(player, Difficulty::Normal)
+    }
+
+    pub fn with_difficulty(player: PlayerId, difficulty: Difficulty) -> Self {
         Self {
             player,
+            difficulty,
             next_think: 0,
-            wave_size: 5,
+            wave_size: difficulty.first_wave(),
             next_military: 0,
         }
     }
@@ -54,7 +122,7 @@ impl AiController {
         if world.tick < self.next_think || world.players[self.player as usize].defeated {
             return;
         }
-        self.next_think = world.tick + THINK_EVERY;
+        self.next_think = world.tick + self.difficulty.think_every();
         for cmd in self.think(world) {
             let _ = world.issue(self.player, cmd);
         }
@@ -106,8 +174,10 @@ impl AiController {
         let mut saving = false;
         if let Some(next) = age.next() {
             let ready = match next {
-                Age::Iron => workers.len() >= 14,
-                _ => workers.len() >= 18 && army.len() >= 6,
+                Age::Iron => {
+                    workers.len() >= self.difficulty.age_up_workers(next) && army.len() >= 8
+                }
+                _ => workers.len() >= self.difficulty.age_up_workers(next) && army.len() >= 6,
             };
             if ready && !researching(Research::Age(next)) && w.can_advance(me, next) {
                 let town_hall = mine.iter().find(|e| {
@@ -233,6 +303,7 @@ impl AiController {
             && !saving
             && workers.len() >= 18
             && count(BuildingKind::Tower) < 2
+            && self.difficulty.advanced()
             && stock.stone >= 200
         {
             try_build(
@@ -287,8 +358,18 @@ impl AiController {
             );
         }
 
+        let enemy_riders = w
+            .entities
+            .values()
+            .filter(|e| {
+                e.unit_kind() == Some(UnitKind::Rider)
+                    && e.owner.is_some_and(|o| o != me)
+                    && w.is_seen_by(me, e)
+            })
+            .count();
+
         // Technologies, from whichever building is free to research.
-        if !saving {
+        if !saving && self.difficulty.advanced() {
             for b in mine
                 .iter()
                 .filter(|e| e.is_complete() && e.research.is_none() && e.building_kind().is_some())
@@ -322,7 +403,10 @@ impl AiController {
         for b in mine.iter().filter(|e| e.is_complete()) {
             match b.building_kind() {
                 Some(BuildingKind::TownHall)
-                    if workers.len() < MAX_WORKERS && b.queue.is_empty() =>
+                    if workers.len() < self.difficulty.max_workers()
+                        && b.queue.is_empty()
+                        // Past the basic economy, keep the army growing alongside it.
+                        && (workers.len() < 16 || army.len() * 2 >= workers.len()) =>
                 {
                     if stock.pay(&UnitKind::Worker.stats().cost) {
                         cmds.push(Command::Train {
@@ -334,13 +418,16 @@ impl AiController {
                 Some(BuildingKind::Barracks) if !saving && b.queue.len() < 2.min(MAX_QUEUE) => {
                     let unit = if age < Age::Iron {
                         UnitKind::Soldier
+                    } else if enemy_riders >= 2 && self.next_military % 2 == 1 {
+                        // Spears answer a cavalry-heavy enemy.
+                        UnitKind::Pikeman
                     } else {
                         [
                             UnitKind::Soldier,
-                            UnitKind::Pikeman,
-                            UnitKind::Archer,
                             UnitKind::Archer,
                             UnitKind::Soldier,
+                            UnitKind::Rider,
+                            UnitKind::Archer,
                         ][self.next_military % 5]
                     };
                     if stock.pay(&unit.stats().cost) {
@@ -429,6 +516,34 @@ impl AiController {
             }
         }
 
+        // Defend: enemy units in sight near home pull the whole army back to fight.
+        let threat = w
+            .entities
+            .values()
+            .filter(|e| {
+                e.unit_kind().is_some()
+                    && e.owner.is_some_and(|o| o != me)
+                    && e.alive()
+                    && w.is_seen_by(me, e)
+                    && e.pos.distance(home) < DEFENSE_RADIUS
+            })
+            .min_by(|a, b| a.pos.distance(home).total_cmp(&b.pos.distance(home)))
+            .map(|e| e.pos);
+        if let Some(pos) = threat {
+            let defenders: Vec<EntityId> = army
+                .iter()
+                .filter(|e| !matches!(e.order, Order::Attack { .. }))
+                .map(|e| e.id)
+                .collect();
+            if !defenders.is_empty() {
+                cmds.push(Command::AttackMove {
+                    units: defenders,
+                    target: pos,
+                });
+            }
+            return cmds;
+        }
+
         // Attack when the idle army is large enough.
         let idle_army: Vec<EntityId> = army
             .iter()
@@ -441,7 +556,7 @@ impl AiController {
                     units: idle_army,
                     target,
                 });
-                self.wave_size = (self.wave_size + 2).min(20);
+                self.wave_size = (self.wave_size + 4).min(30);
             }
         }
 

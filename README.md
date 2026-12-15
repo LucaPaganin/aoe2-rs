@@ -119,3 +119,12 @@ Ideas for the next steps, roughly in order:
 6. ~~Procedural animation, particles, sound, music, walk cycles~~ (done)
 7. ~~Save/load and replays~~ (done)
 8. ~~Lockstep multiplayer~~ (done)
+
+## AI difficulty
+
+`--ai easy|normal|hard` selects the scripted opponent (default `normal`).
+Easy thinks slowly, keeps a small economy and skips techs and towers; Hard
+reacts faster and ages up sooner. All levels defend their base against
+visible raiders and pick counter units (pikemen vs. riders). The levels are
+rough: in AI-vs-AI runs Easy is still not reliably beaten, so treat the
+ordering as a work in progress.

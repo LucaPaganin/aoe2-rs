@@ -1,8 +1,8 @@
 //! Runs an AI-vs-AI match without graphics and prints a status line per minute.
 //!
-//! `cargo run -p realms-sim --release --example headless -- [seed] [minutes]`
+//! `cargo run -p realms-sim --release --example headless -- [seed] [minutes] [easy|normal|hard] [easy|normal|hard]`
 
-use realms_sim::ai::AiController;
+use realms_sim::ai::{AiController, Difficulty};
 use realms_sim::mapgen;
 use realms_sim::world::TICKS_PER_SECOND;
 use realms_sim::{BuildingKind, UnitKind};
@@ -12,8 +12,14 @@ fn main() {
     let seed: u64 = args.next().and_then(|s| s.parse().ok()).unwrap_or(1);
     let minutes: u32 = args.next().and_then(|s| s.parse().ok()).unwrap_or(20);
 
+    // Optional difficulties for the two players, e.g. `... 42 20 hard easy`.
+    let diff = |a: Option<String>| a.and_then(|s| Difficulty::parse(&s)).unwrap_or_default();
+    let (d0, d1) = (diff(args.next()), diff(args.next()));
     let mut world = mapgen::skirmish(seed, mapgen::DEFAULT_SIZE, ["Blue", "Red"]);
-    let mut ais = [AiController::new(0), AiController::new(1)];
+    let mut ais = [
+        AiController::with_difficulty(0, d0),
+        AiController::with_difficulty(1, d1),
+    ];
     for _ in 0..TICKS_PER_SECOND * 60 * minutes {
         for ai in &mut ais {
             ai.update(&mut world);

@@ -10,7 +10,7 @@ mod sound;
 
 use macroquad::prelude::*;
 use realms_net::{Session, Step};
-use realms_sim::ai::AiController;
+use realms_sim::ai::{AiController, Difficulty};
 use realms_sim::data::BuildingKind;
 use realms_sim::mapgen;
 use realms_sim::math::{TilePos, Vec2 as WPos};
@@ -983,7 +983,7 @@ fn window_conf() -> Conf {
 
 #[macroquad::main(window_conf)]
 async fn main() {
-    // Usage: ferrum-realms [seed] [--spectate] [--fog] [--nofog] [--speed N] [--zoom Z]
+    // Usage: ferrum-realms [seed] [--ai easy|normal|hard] [--spectate] [--fog] [--nofog] [--speed N] [--zoom Z]
     let args: Vec<String> = std::env::args().skip(1).collect();
     let seed = args
         .iter()
@@ -1065,6 +1065,11 @@ async fn main() {
     } else {
         Game::new(seed, spectate)
     };
+    if let Some(d) = value("--ai").and_then(|v| Difficulty::parse(&v)) {
+        if game.ai.is_some() {
+            game.ai = Some(AiController::with_difficulty(1, d));
+        }
+    }
     if args.iter().any(|a| a == "--nofog") {
         game.reveal_all = true;
     }

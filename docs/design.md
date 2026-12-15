@@ -130,3 +130,11 @@ and targets enemies it has seen (or the mirrored corner when it has seen none).
 - Which features from the earlier planning chat take priority?
 - Keep procedural art or move to hand-made/commissioned sprites later?
 - Isometric view or stay top-down 3/4?
+
+## AI difficulty and defence (decision log)
+
+- `Difficulty {Easy, Normal, Hard}` in `ai.rs` changes think rate, worker cap,
+  first attack wave, age-up timing and whether techs/towers are used.
+- The AI defends: visible enemies near home pull the whole army back.
+- Age-up needs an army of 8 so saving never leaves the base defenceless.
+- Known limitation: difficulty ordering is not yet monotonic in AI-vs-AI.
