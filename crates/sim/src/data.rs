@@ -341,6 +341,8 @@ pub enum BuildingKind {
     Smithy,
     Stable,
     SiegeWorkshop,
+    Tower,
+    Wall,
 }
 
 /// Food a farm yields before it is exhausted.
@@ -357,6 +359,19 @@ pub struct BuildingStats {
     pub pop_provided: u32,
     pub dropoff: &'static [ResourceKind],
     pub trains: &'static [UnitKind],
+    /// How many units can shelter inside (0 = none).
+    pub garrison: usize,
+    /// Arrows shot at enemy units in range, if the building defends itself.
+    pub defense: Option<Defense>,
+}
+
+/// Ranged self-defence of a building. Each garrisoned unit adds one arrow
+/// to every volley.
+#[derive(Clone, Copy, Debug)]
+pub struct Defense {
+    pub range: f32,
+    pub damage: f32,
+    pub cooldown: f32,
 }
 
 impl BuildingKind {
@@ -368,10 +383,12 @@ impl BuildingKind {
             Self::Smithy => 6.0,
             Self::House | Self::Mill | Self::LumberCamp | Self::MiningCamp => 5.0,
             Self::Farm => 4.0,
+            Self::Tower => 10.0,
+            Self::Wall => 2.0,
         }
     }
 
-    pub const ALL: [BuildingKind; 10] = [
+    pub const ALL: [BuildingKind; 12] = [
         Self::House,
         Self::Farm,
         Self::Barracks,
@@ -382,12 +399,14 @@ impl BuildingKind {
         Self::Smithy,
         Self::Stable,
         Self::SiegeWorkshop,
+        Self::Tower,
+        Self::Wall,
     ];
 
     /// Age that must have been reached to build this.
     pub fn age(self) -> Age {
         match self {
-            Self::Smithy | Self::Stable => Age::Iron,
+            Self::Smithy | Self::Stable | Self::Tower | Self::Wall => Age::Iron,
             Self::SiegeWorkshop => Age::Crown,
             _ => Age::Dawn,
         }
@@ -405,6 +424,8 @@ impl BuildingKind {
             Self::Smithy => &SMITHY,
             Self::Stable => &STABLE,
             Self::SiegeWorkshop => &SIEGE_WORKSHOP,
+            Self::Tower => &TOWER,
+            Self::Wall => &WALL,
         }
     }
 }
@@ -418,6 +439,12 @@ static TOWN_HALL: BuildingStats = BuildingStats {
     pop_provided: 5,
     dropoff: &ResourceKind::ALL,
     trains: &[UnitKind::Worker],
+    garrison: 10,
+    defense: Some(Defense {
+        range: 6.0,
+        damage: 4.0,
+        cooldown: 2.0,
+    }),
 };
 
 static HOUSE: BuildingStats = BuildingStats {
@@ -429,6 +456,8 @@ static HOUSE: BuildingStats = BuildingStats {
     pop_provided: 5,
     dropoff: &[],
     trains: &[],
+    garrison: 0,
+    defense: None,
 };
 
 static BARRACKS: BuildingStats = BuildingStats {
@@ -440,6 +469,8 @@ static BARRACKS: BuildingStats = BuildingStats {
     pop_provided: 0,
     dropoff: &[],
     trains: &[UnitKind::Soldier, UnitKind::Pikeman, UnitKind::Archer],
+    garrison: 0,
+    defense: None,
 };
 
 static LUMBER_CAMP: BuildingStats = BuildingStats {
@@ -451,6 +482,8 @@ static LUMBER_CAMP: BuildingStats = BuildingStats {
     pop_provided: 0,
     dropoff: &[ResourceKind::Wood],
     trains: &[],
+    garrison: 0,
+    defense: None,
 };
 
 static MILL: BuildingStats = BuildingStats {
@@ -462,6 +495,8 @@ static MILL: BuildingStats = BuildingStats {
     pop_provided: 0,
     dropoff: &[ResourceKind::Food],
     trains: &[],
+    garrison: 0,
+    defense: None,
 };
 
 static MINING_CAMP: BuildingStats = BuildingStats {
@@ -473,6 +508,8 @@ static MINING_CAMP: BuildingStats = BuildingStats {
     pop_provided: 0,
     dropoff: &[ResourceKind::Gold, ResourceKind::Stone],
     trains: &[],
+    garrison: 0,
+    defense: None,
 };
 
 static SMITHY: BuildingStats = BuildingStats {
@@ -484,6 +521,8 @@ static SMITHY: BuildingStats = BuildingStats {
     pop_provided: 0,
     dropoff: &[],
     trains: &[],
+    garrison: 0,
+    defense: None,
 };
 
 static STABLE: BuildingStats = BuildingStats {
@@ -495,6 +534,8 @@ static STABLE: BuildingStats = BuildingStats {
     pop_provided: 0,
     dropoff: &[],
     trains: &[UnitKind::Rider],
+    garrison: 0,
+    defense: None,
 };
 
 static SIEGE_WORKSHOP: BuildingStats = BuildingStats {
@@ -506,6 +547,8 @@ static SIEGE_WORKSHOP: BuildingStats = BuildingStats {
     pop_provided: 0,
     dropoff: &[],
     trains: &[UnitKind::Ram],
+    garrison: 0,
+    defense: None,
 };
 
 static FARM: BuildingStats = BuildingStats {
@@ -517,6 +560,8 @@ static FARM: BuildingStats = BuildingStats {
     pop_provided: 0,
     dropoff: &[],
     trains: &[],
+    garrison: 0,
+    defense: None,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -553,3 +598,33 @@ impl NodeKind {
         }
     }
 }
+
+static TOWER: BuildingStats = BuildingStats {
+    name: "Watch Tower",
+    size: 2,
+    hp: 900.0,
+    cost: Stock::new(0, 100, 0, 100),
+    build_time: 40.0,
+    pop_provided: 0,
+    dropoff: &[],
+    trains: &[],
+    garrison: 5,
+    defense: Some(Defense {
+        range: 7.0,
+        damage: 6.0,
+        cooldown: 2.0,
+    }),
+};
+
+static WALL: BuildingStats = BuildingStats {
+    name: "Wall",
+    size: 1,
+    hp: 500.0,
+    cost: Stock::new(0, 0, 0, 5),
+    build_time: 6.0,
+    pop_provided: 0,
+    dropoff: &[],
+    trains: &[],
+    garrison: 0,
+    defense: None,
+};

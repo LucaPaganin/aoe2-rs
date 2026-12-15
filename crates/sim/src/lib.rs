@@ -10,6 +10,7 @@ pub mod map;
 pub mod mapgen;
 pub mod math;
 pub mod path;
+pub mod replay;
 pub mod rng;
 pub mod tech;
 pub mod vision;

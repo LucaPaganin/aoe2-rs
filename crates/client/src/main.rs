@@ -79,6 +79,7 @@ pub enum Action {
     Rally,
     Research(Research),
     CancelResearch,
+    Ungarrison,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -342,6 +343,18 @@ impl Game {
                         hint: String::new(),
                     });
                 }
+                if !e.garrison.is_empty() {
+                    out.push(Button {
+                        icon: None,
+                        label: "Unload",
+                        detail: format!("{} inside", e.garrison.len()),
+                        key: KeyCode::V,
+                        key_name: "V",
+                        action: Action::Ungarrison,
+                        lock: None,
+                        hint: String::new(),
+                    });
+                }
                 if e.research.is_some() {
                     out.push(Button {
                         icon: None,
@@ -358,7 +371,7 @@ impl Game {
             return out;
         }
         if !self.selected_units(true).is_empty() {
-            let keys: [(BuildingKind, KeyCode, &str); 10] = [
+            let keys: [(BuildingKind, KeyCode, &str); 12] = [
                 (BuildingKind::House, KeyCode::H, "H"),
                 (BuildingKind::Farm, KeyCode::F, "F"),
                 (BuildingKind::Mill, KeyCode::M, "M"),
@@ -369,6 +382,8 @@ impl Game {
                 (BuildingKind::Smithy, KeyCode::K, "K"),
                 (BuildingKind::Stable, KeyCode::D, "D"),
                 (BuildingKind::SiegeWorkshop, KeyCode::V, "V"),
+                (BuildingKind::Tower, KeyCode::G, "G"),
+                (BuildingKind::Wall, KeyCode::Z, "Z"),
             ];
             let age = self.world.players[self.me as usize].age;
             for (kind, key, key_name) in keys {
@@ -468,6 +483,11 @@ impl Game {
                     self.issue(Command::Research { building, research });
                 }
             }
+            Action::Ungarrison => {
+                if let Some(building) = self.selected_building() {
+                    self.issue(Command::Ungarrison { building });
+                }
+            }
             Action::CancelResearch => {
                 if let Some(building) = self.selected_building() {
                     self.issue(Command::CancelResearch { building });
@@ -518,6 +538,17 @@ impl Game {
             if t.owner.is_some_and(|o| o != self.me) {
                 self.issue(Command::Attack { units, target: id });
                 self.mark(p, RED);
+                return;
+            }
+            let shelter = t.owner == Some(self.me)
+                && t.is_complete()
+                && t.building_kind().is_some_and(|k| k.stats().garrison > 0);
+            if shelter {
+                self.issue(Command::Garrison {
+                    units,
+                    building: id,
+                });
+                self.mark(p, GREEN);
                 return;
             }
             if !workers.is_empty() {

@@ -229,6 +229,21 @@ impl AiController {
                 }
             }
         }
+        if age >= Age::Iron
+            && !saving
+            && workers.len() >= 18
+            && count(BuildingKind::Tower) < 2
+            && stock.stone >= 200
+        {
+            try_build(
+                BuildingKind::Tower,
+                home,
+                2,
+                &mut stock,
+                &mut busy,
+                &mut cmds,
+            );
+        }
         if age >= Age::Crown && workers.len() >= 20 && count(BuildingKind::SiegeWorkshop) == 0 {
             try_build(
                 BuildingKind::SiegeWorkshop,
@@ -362,17 +377,20 @@ impl AiController {
 
         // Put idle workers to work where we are shortest.
         let has_barracks = count(BuildingKind::Barracks) > 0;
-        let shares: [(ResourceKind, f32); 3] = if has_barracks || workers.len() >= 10 {
+        let stone_share = if age >= Age::Iron { 0.1 } else { 0.0 };
+        let shares: [(ResourceKind, f32); 4] = if has_barracks || workers.len() >= 10 {
             [
-                (ResourceKind::Food, 0.45),
-                (ResourceKind::Wood, 0.30),
+                (ResourceKind::Food, 0.45 - stone_share / 2.0),
+                (ResourceKind::Wood, 0.30 - stone_share / 2.0),
                 (ResourceKind::Gold, 0.25),
+                (ResourceKind::Stone, stone_share),
             ]
         } else {
             [
                 (ResourceKind::Food, 0.55),
                 (ResourceKind::Wood, 0.45),
                 (ResourceKind::Gold, 0.0),
+                (ResourceKind::Stone, 0.0),
             ]
         };
         let assigned = |r: ResourceKind| {

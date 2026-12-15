@@ -71,6 +71,10 @@ pub enum Order {
     Build {
         site: EntityId,
     },
+    /// Walk to a building and shelter inside it.
+    Garrison {
+        building: EntityId,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -100,6 +104,8 @@ pub struct Entity {
     pub rally: Option<Vec2>,
     /// Research in progress (at most one per building) and its elapsed seconds.
     pub research: Option<(Research, f32)>,
+    /// Units sheltering inside (towers, town halls).
+    pub garrison: Vec<Entity>,
     /// Remaining resources in a node.
     pub amount: f32,
 }
@@ -124,6 +130,7 @@ impl Entity {
             train_timer: 0.0,
             rally: None,
             research: None,
+            garrison: Vec::new(),
             amount: 0.0,
         }
     }
@@ -243,6 +250,15 @@ pub enum Command {
     Stop {
         units: Vec<EntityId>,
     },
+    /// Send units to shelter in a tower or town hall.
+    Garrison {
+        units: Vec<EntityId>,
+        building: EntityId,
+    },
+    /// Let everyone out of a building.
+    Ungarrison {
+        building: EntityId,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -274,7 +290,11 @@ pub struct World {
     pub winner: Option<PlayerId>,
     /// Per-player fog of war state, indexed by player id.
     pub vision: Vec<Vision>,
+    /// When set, every accepted command is appended here (for replays).
+    pub log: Option<Vec<(u64, PlayerId, Command)>>,
     next_id: u32,
+    /// Units that reached a garrison target this tick: (unit, building).
+    entering: Vec<(EntityId, EntityId)>,
 }
 
 impl World {
@@ -303,6 +323,8 @@ impl World {
             effects: Vec::new(),
             winner: None,
             vision,
+            log: None,
+            entering: Vec::new(),
             next_id: 1,
         }
     }
@@ -438,8 +460,12 @@ impl World {
     pub fn pop_used(&self, player: PlayerId) -> u32 {
         self.entities
             .values()
-            .filter(|e| e.owner == Some(player) && e.unit_kind().is_some())
-            .count() as u32
+            .filter(|e| e.owner == Some(player))
+            .map(|e| match e.kind {
+                EntityKind::Unit(_) => 1,
+                _ => e.garrison.len(),
+            })
+            .sum::<usize>() as u32
     }
 
     pub fn pop_cap(&self, player: PlayerId) -> u32 {
@@ -663,6 +689,35 @@ impl World {
     }
 
     pub fn issue(&mut self, player: PlayerId, cmd: Command) -> Result<(), CommandError> {
+        let recorded = self.log.is_some().then(|| cmd.clone());
+        let result = self.issue_inner(player, cmd);
+        if let (Ok(()), Some(cmd), Some(log)) = (&result, recorded, self.log.as_mut()) {
+            log.push((self.tick, player, cmd));
+        }
+        result
+    }
+
+    /// Order-independent checksum of the whole simulation state, used to
+    /// verify replays and to detect desyncs in lockstep play.
+    pub fn state_hash(&self) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut feed = |text: &str| {
+            for b in text.bytes() {
+                h ^= b as u64;
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+        };
+        feed(&format!("{} {:?}", self.tick, self.winner));
+        for p in &self.players {
+            feed(&format!("{:?}", p));
+        }
+        for e in self.entities.values() {
+            feed(&format!("{:?}", e));
+        }
+        h
+    }
+
+    fn issue_inner(&mut self, player: PlayerId, cmd: Command) -> Result<(), CommandError> {
         let attack = matches!(cmd, Command::AttackMove { .. });
         match cmd {
             Command::Move { units, target } | Command::AttackMove { units, target } => {
@@ -766,6 +821,38 @@ impl World {
                         .unwrap()
                         .set_order(Order::Build { site });
                 }
+            }
+            Command::Garrison { units, building } => {
+                let units = self.own_units(player, &units, false);
+                if units.is_empty() {
+                    return Err(CommandError::NoValidUnits);
+                }
+                let valid = self.entities.get(&building).is_some_and(|b| {
+                    b.owner == Some(player)
+                        && b.is_complete()
+                        && b.building_kind().is_some_and(|k| k.stats().garrison > 0)
+                });
+                if !valid {
+                    return Err(CommandError::InvalidTarget);
+                }
+                for id in units {
+                    self.entities
+                        .get_mut(&id)
+                        .unwrap()
+                        .set_order(Order::Garrison { building });
+                }
+            }
+            Command::Ungarrison { building } => {
+                let valid = self
+                    .entities
+                    .get(&building)
+                    .is_some_and(|b| b.owner == Some(player) && !b.garrison.is_empty());
+                if !valid {
+                    return Err(CommandError::InvalidTarget);
+                }
+                let mut b = self.entities.remove(&building).unwrap();
+                self.release_garrison(&mut b);
+                self.entities.insert(building, b);
             }
             Command::Research { building, research } => {
                 let p = player as usize;
@@ -908,6 +995,7 @@ impl World {
             self.entities.insert(id, e);
         }
 
+        self.process_garrison();
         self.separate_units();
 
         // Remove the dead and depleted.
@@ -921,6 +1009,10 @@ impl World {
             if let Some(e) = self.entities.remove(&id) {
                 if e.unit_kind().is_none() {
                     self.map.occupy(e.rect, None);
+                }
+                if !e.garrison.is_empty() {
+                    let mut e = e;
+                    self.release_garrison(&mut e);
                 }
             }
         }
@@ -961,7 +1053,10 @@ impl World {
                 let working = e.path.is_empty()
                     && matches!(
                         e.order,
-                        Order::Attack { .. } | Order::Gather { .. } | Order::Build { .. }
+                        Order::Attack { .. }
+                            | Order::Gather { .. }
+                            | Order::Build { .. }
+                            | Order::Garrison { .. }
                     );
                 let priority = if working {
                     8.0
@@ -1150,6 +1245,112 @@ impl World {
         }
     }
 
+    /// Walks a unit to a garrison building; the unit is stashed inside by
+    /// `process_garrison` once it arrives.
+    fn do_garrison(&mut self, e: &mut Entity, building: EntityId) {
+        let rect = self
+            .entities
+            .get(&building)
+            .filter(|b| b.alive() && b.is_complete() && b.owner == e.owner)
+            .map(|b| b.rect);
+        let Some(rect) = rect else {
+            e.set_order(Order::Idle);
+            return;
+        };
+        let speed = e.unit_kind().map_or(1.0, |k| k.stats().speed);
+        match self.approach(e, rect, 1, speed) {
+            Approach::Arrived => {
+                self.entering.push((e.id, building));
+                e.set_order(Order::Idle);
+            }
+            Approach::Moving => {}
+            Approach::Unreachable => e.set_order(Order::Idle),
+        }
+    }
+
+    /// Moves units that reached their garrison building inside it.
+    fn process_garrison(&mut self) {
+        let entering = std::mem::take(&mut self.entering);
+        for (unit, building) in entering {
+            let room = self.entities.get(&building).is_some_and(|b| {
+                b.building_kind()
+                    .is_some_and(|k| b.garrison.len() < k.stats().garrison)
+            });
+            if !room {
+                continue;
+            }
+            if let Some(u) = self.entities.remove(&unit) {
+                self.entities.get_mut(&building).unwrap().garrison.push(u);
+            }
+        }
+    }
+
+    /// Lets everyone out of `building` onto free tiles around it.
+    fn release_garrison(&mut self, building: &mut Entity) {
+        let centre = TilePos::from_vec(building.rect.center());
+        let mut taken: Vec<TilePos> = Vec::new();
+        for mut u in std::mem::take(&mut building.garrison) {
+            let spot = (0..12)
+                .flat_map(|r| {
+                    let r: i32 = r;
+                    (-r..=r).flat_map(move |dy| (-r..=r).map(move |dx| (dx, dy)))
+                })
+                .map(|(dx, dy)| TilePos::new(centre.x + dx, centre.y + dy))
+                .find(|t| {
+                    self.map.is_walkable(*t) && !taken.contains(t) && !building.rect.contains(*t)
+                });
+            let Some(t) = spot else { continue };
+            taken.push(t);
+            u.pos = t.center();
+            u.set_order(Order::Idle);
+            self.entities.insert(u.id, u);
+        }
+    }
+
+    /// Arrow volleys from buildings with a `defense`. Garrisoned units add arrows.
+    fn building_defense(&mut self, e: &mut Entity) {
+        e.cooldown = (e.cooldown - DT).max(0.0);
+        let Some(kind) = e.building_kind() else {
+            return;
+        };
+        let Some(def) = kind.stats().defense else {
+            return;
+        };
+        if e.cooldown > 0.0 {
+            return;
+        }
+        let owner = e.owner;
+        let from = e.rect.center();
+        let mut best: Option<(f32, EntityId)> = None;
+        for t in self.entities.values() {
+            if t.unit_kind().is_none() || !t.alive() || !self.is_enemy(owner, t) {
+                continue;
+            }
+            let d = t.pos.distance(from);
+            if d <= def.range && best.is_none_or(|b| d < b.0) {
+                best = Some((d, t.id));
+            }
+        }
+        let Some((_, target)) = best else { return };
+        let arrows = 1 + e.garrison.len();
+        let t = self.entities.get_mut(&target).unwrap();
+        let tk = t.unit_kind().unwrap();
+        let ts = tk.stats();
+        let armor = ts.armor_pierce
+            + t.owner.map_or(0.0, |o| {
+                self.players[o as usize].mods.pierce_armor_bonus(ts.class)
+            });
+        t.hp -= arrows as f32 * (def.damage - armor).max(1.0);
+        let to = t.pos;
+        e.cooldown = def.cooldown;
+        self.effects.push(Effect {
+            from,
+            to,
+            ranged: true,
+            ttl: 0.25,
+        });
+    }
+
     fn update_building(&mut self, e: &mut Entity) {
         if !e.is_complete() {
             return;
@@ -1164,6 +1365,7 @@ impl World {
                 e.research = Some((research, elapsed));
             }
         }
+        self.building_defense(e);
         if e.queue.is_empty() {
             return;
         }
@@ -1252,6 +1454,7 @@ impl World {
                 returning,
             } => self.do_gather(e, node, resource, returning),
             Order::Build { site } => self.do_build(e, site),
+            Order::Garrison { building } => self.do_garrison(e, building),
         }
     }
 
@@ -2230,5 +2433,113 @@ mod tests {
             w.entities[&ram].order,
             Order::Attack { target, .. } if target == house
         ));
+    }
+
+    // ------------------------------------------------------------------
+    // Towers, walls and garrisons
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn towers_shoot_enemies_and_garrisons_add_arrows() {
+        let hp_after = |garrisoned: usize| {
+            let mut w = world();
+            w.spawn_building(0, BuildingKind::Tower, TilePos::new(10, 10), true)
+                .unwrap();
+            let tower = w
+                .entities
+                .values()
+                .find(|e| e.building_kind() == Some(BuildingKind::Tower))
+                .map(|e| e.id)
+                .unwrap();
+            for _ in 0..garrisoned {
+                let u = w.spawn_unit(0, UnitKind::Archer, Vec2::new(12.5, 12.5));
+                w.issue(
+                    0,
+                    Command::Garrison {
+                        units: vec![u],
+                        building: tower,
+                    },
+                )
+                .unwrap();
+            }
+            run(&mut w, 4.0);
+            assert_eq!(w.entities[&tower].garrison.len(), garrisoned);
+            let enemy = w.spawn_unit(1, UnitKind::Soldier, Vec2::new(15.5, 11.5));
+            w.entities.get_mut(&enemy).unwrap().order = Order::Idle;
+            run(&mut w, 2.5);
+            w.entities.get(&enemy).map_or(0.0, |e| e.hp)
+        };
+        let alone = hp_after(0);
+        assert!(alone < UnitKind::Soldier.stats().hp);
+        assert!(hp_after(3) < alone);
+    }
+
+    #[test]
+    fn garrison_counts_for_population_and_comes_out_again() {
+        let mut w = world();
+        let tower = w
+            .spawn_building(0, BuildingKind::Tower, TilePos::new(10, 10), true)
+            .unwrap();
+        let u = w.spawn_unit(0, UnitKind::Worker, Vec2::new(13.5, 10.5));
+        let before = w.pop_used(0);
+        w.issue(
+            0,
+            Command::Garrison {
+                units: vec![u],
+                building: tower,
+            },
+        )
+        .unwrap();
+        run(&mut w, 4.0);
+        assert!(!w.entities.contains_key(&u));
+        assert_eq!(w.pop_used(0), before);
+        assert_eq!(
+            w.issue(1, Command::Ungarrison { building: tower }),
+            Err(CommandError::InvalidTarget)
+        );
+        w.issue(0, Command::Ungarrison { building: tower }).unwrap();
+        assert!(w.entities.contains_key(&u));
+        assert!(w.entities[&tower].garrison.is_empty());
+    }
+
+    #[test]
+    fn destroyed_buildings_release_their_garrison() {
+        let mut w = world();
+        let tower = w
+            .spawn_building(0, BuildingKind::Tower, TilePos::new(10, 10), true)
+            .unwrap();
+        let u = w.spawn_unit(0, UnitKind::Soldier, Vec2::new(13.5, 10.5));
+        w.issue(
+            0,
+            Command::Garrison {
+                units: vec![u],
+                building: tower,
+            },
+        )
+        .unwrap();
+        run(&mut w, 4.0);
+        w.entities.get_mut(&tower).unwrap().hp = 0.0;
+        w.step();
+        assert!(!w.entities.contains_key(&tower));
+        assert!(w.entities.contains_key(&u));
+    }
+
+    #[test]
+    fn walls_block_movement_until_destroyed() {
+        let mut w = world();
+        for y in 0..w.map.height {
+            w.spawn_building(1, BuildingKind::Wall, TilePos::new(20, y), true);
+        }
+        let u = w.spawn_unit(0, UnitKind::Soldier, Vec2::new(10.5, 10.5));
+        w.issue(
+            0,
+            Command::Move {
+                units: vec![u],
+                target: Vec2::new(30.5, 10.5),
+            },
+        )
+        .unwrap();
+        run(&mut w, 30.0);
+        assert!(w.entities[&u].pos.x < 20.0);
     }
 }

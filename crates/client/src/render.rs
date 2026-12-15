@@ -898,6 +898,7 @@ fn order_text(o: &Order) -> &'static str {
         } => "Returning resources",
         Order::Gather { .. } => "Gathering",
         Order::Build { .. } => "Building",
+        Order::Garrison { .. } => "Entering building",
     }
 }
 
@@ -1023,6 +1024,12 @@ fn draw_panel(game: &mut Game) {
                     format!("Under construction {:.0}%", e.progress * 100.0)
                 } else if e.building_kind() == Some(BuildingKind::Farm) {
                     format!("Food left {:.0}", e.amount)
+                } else if let Some(cap) = e
+                    .building_kind()
+                    .map(|k| k.stats().garrison)
+                    .filter(|&c| c > 0 && e.research.is_none() && e.queue.is_empty())
+                {
+                    format!("Garrison {}/{}", e.garrison.len(), cap)
                 } else if let Some((res, _)) = e.research {
                     let mut s = format!("Researching: {}", res.name());
                     if !e.queue.is_empty() {

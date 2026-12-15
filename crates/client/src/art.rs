@@ -846,6 +846,8 @@ fn paint_building(kind: BuildingKind, pc: C) -> (Canvas, f32) {
         BuildingKind::Smithy => 0.7,
         BuildingKind::Stable => 0.9,
         BuildingKind::SiegeWorkshop => 0.9,
+        BuildingKind::Tower => 1.4,
+        BuildingKind::Wall => 0.35,
         BuildingKind::Farm => 0.0,
     };
     let mut c = Canvas::new(size, size + o);
@@ -1108,6 +1110,37 @@ fn paint_building(kind: BuildingKind, pc: C) -> (Canvas, f32) {
             c.blob(2.5, o + 0.1, 0.16, 0.16, hex(0x5a3a22), 44);
             c.line(2.5, o + 0.1, 2.5, o + 0.55, 0.03, hex(0xcfc7b0));
             flag(&mut c, 0.2, 0.0, pc);
+        }
+        BuildingKind::Tower => {
+            // Tapered stone shaft with a crenellated platform and a pennant.
+            let base = hex(0x9a958a);
+            stone_wall(&mut c, 0.3, o - 0.4, 1.7, bottom, base, 45);
+            c.poly_fn(
+                &[
+                    (0.12, bottom),
+                    (0.3, bottom - 0.5),
+                    (1.7, bottom - 0.5),
+                    (1.88, bottom),
+                ],
+                |x, _| shade(hex(0x8a857a), 1.1 - 0.3 * (x - 0.12)),
+            );
+            c.rect(0.2, o - 0.55, 1.8, o - 0.35, hex(0x7d786e));
+            for i in 0..4 {
+                let x = 0.22 + i as f32 * 0.42;
+                c.rect(x, o - 0.78, x + 0.26, o - 0.55, hex(0x8f8a80));
+            }
+            c.rect(0.45, o - 0.5, 1.55, o - 0.4, hex(0x2c2a28));
+            window(&mut c, 1.0, o + 0.35, 0.07);
+            window(&mut c, 1.0, o + 0.85, 0.07);
+            door(&mut c, 1.0, bottom, 0.3, 0.42);
+            flag(&mut c, 1.0, 0.0, pc);
+        }
+        BuildingKind::Wall => {
+            stone_wall(&mut c, 0.0, o - 0.05, 1.0, bottom, hex(0x9a958a), 46);
+            c.rect(0.0, o - 0.2, 1.0, o + 0.0, hex(0x7d786e));
+            for x in [0.05, 0.4, 0.75] {
+                c.rect(x, o - 0.32, x + 0.2, o - 0.2, hex(0x8f8a80));
+            }
         }
         BuildingKind::Farm => {
             let soil = hex(0x6e4f2c);
