@@ -6,6 +6,7 @@
 mod art;
 mod fx;
 mod render;
+mod sound;
 
 use macroquad::prelude::*;
 use realms_net::{Session, Step};
@@ -135,6 +136,7 @@ pub struct Game {
     pub art: art::Art,
     pub anim: render::AnimMap,
     pub fx: fx::Fx,
+    pub sound: Option<sound::Sounds>,
     pub fog: render::FogLayer,
     /// Show the whole map regardless of fog (`--spectate`, `--nofog`).
     pub reveal_all: bool,
@@ -184,6 +186,7 @@ impl Game {
             art,
             anim: Default::default(),
             fx: Default::default(),
+            sound: None,
             fog,
             reveal_all: spectate,
             acc: 0.0,
@@ -498,6 +501,7 @@ impl Game {
     }
 
     fn run_action(&mut self, action: Action) {
+        self.fx.events.push((sound::Sfx::Click, None));
         match action {
             Action::Build(kind) => self.mode = Mode::Place(kind),
             Action::AttackMove => self.mode = Mode::AttackMove,
@@ -945,7 +949,9 @@ impl Game {
             && self.replay.is_none()
             && is_key_pressed(KeyCode::Enter)
         {
+            let sound = self.sound.take();
             *self = Game::new(self.seed.wrapping_add(1), self.autopilot.is_some());
+            self.sound = sound;
         }
     }
 }
@@ -1070,6 +1076,9 @@ async fn main() {
         if let Some(home) = mapgen::home_of(&game.world, game.me) {
             game.cam.center_on(home);
         }
+    }
+    if !args.iter().any(|a| a == "--mute") {
+        game.sound = sound::Sounds::load().await;
     }
     if let Some(i) = args.iter().position(|a| a == "--speed") {
         if let Some(n) = args.get(i + 1).and_then(|s| s.parse::<usize>().ok()) {

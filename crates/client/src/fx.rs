@@ -2,16 +2,17 @@
 //! fading corpses and building rubble. The simulation knows nothing about
 //! these; they are derived each frame by watching what changes in the world.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use macroquad::prelude::*;
 use macroquad::rand::gen_range;
 use realms_sim::data::{BuildingKind, ResourceKind};
 use realms_sim::math::{TilePos, Vec2 as WPos};
 use realms_sim::world::{Order, World};
-use realms_sim::{EntityId, UnitKind};
+use realms_sim::{Age, EntityId, UnitKind};
 
 use crate::render::AnimMap;
+use crate::sound::Sfx;
 use crate::{Camera, TOP_BAR};
 
 const MAX_PARTICLES: usize = 1500;
@@ -68,6 +69,14 @@ pub struct Fx {
     pub rubble: Vec<Rubble>,
     units: HashMap<EntityId, SeenUnit>,
     buildings: HashMap<EntityId, SeenBuilding>,
+    /// Sounds to play this frame, with the place they come from (if any).
+    pub events: Vec<(Sfx, Option<WPos>)>,
+    primed: bool,
+    age: Option<Age>,
+    hp_me: HashMap<EntityId, f32>,
+    done_me: HashSet<EntityId>,
+    alert_cooldown: f32,
+    announced: bool,
 }
 
 /// What `Fx::update` needs to know about the current frame.
@@ -152,6 +161,7 @@ impl Fx {
         for id in gone {
             if let Some(u) = self.units.remove(&id) {
                 if visible(u.pos) {
+                    self.events.push((Sfx::Death, Some(u.pos)));
                     for _ in 0..4 {
                         self.puff(
                             WPos::new(u.pos.x, u.pos.y + 0.1),
@@ -181,6 +191,7 @@ impl Fx {
             if let Some(b) = self.buildings.remove(&id) {
                 let centre = WPos::new(b.rect.0 + b.rect.2 / 2.0, b.rect.1 + b.rect.3 / 2.0);
                 if visible(centre) {
+                    self.events.push((Sfx::Crash, Some(centre)));
                     self.rubble.push(Rubble {
                         rect: b.rect,
                         seed: (b.rect.0 as u32).wrapping_mul(31) ^ (b.rect.1 as u32),
@@ -209,6 +220,37 @@ impl Fx {
                 }
             }
         }
+
+        // Our own milestones: trained units, finished buildings, new ages,
+        // attacks on us, and the end of the game.
+        let me = f.me;
+        self.alert_cooldown = (self.alert_cooldown - dt).max(0.0);
+        for e in f.world.entities.values().filter(|e| e.owner == Some(me)) {
+            let old = self.hp_me.insert(e.id, e.hp);
+            if old.is_some_and(|o| e.hp < o - 0.01) && self.alert_cooldown <= 0.0 && self.primed {
+                self.events.push((Sfx::Horn, None));
+                self.alert_cooldown = 12.0;
+            }
+            if e.unit_kind().is_some() {
+                if !self.units.contains_key(&e.id) && self.primed {
+                    self.events.push((Sfx::Trained, None));
+                }
+            } else if e.is_complete() && self.done_me.insert(e.id) && self.primed {
+                self.events.push((Sfx::Built, None));
+            }
+        }
+        self.hp_me.retain(|id, _| f.world.entities.contains_key(id));
+        let age = f.world.players[me as usize].age;
+        if self.age.is_some_and(|a| a != age) {
+            self.events.push((Sfx::Fanfare, None));
+        }
+        self.age = Some(age);
+        if let (Some(w), false) = (f.world.winner, self.announced) {
+            self.announced = true;
+            self.events
+                .push((if w == me { Sfx::Victory } else { Sfx::Defeat }, None));
+        }
+        self.primed = true;
 
         // Refresh what we know about the world.
         for e in f.world.entities.values() {
@@ -326,12 +368,20 @@ impl Fx {
                             ResourceKind::Food => (Color::new(0.8, 0.3, 0.3, 1.0), 0.3),
                         };
                         self.spark(at, z, c, 0.7, 0.55);
+                        match resource {
+                            ResourceKind::Wood => self.events.push((Sfx::Chop, Some(at))),
+                            ResourceKind::Gold | ResourceKind::Stone => {
+                                self.events.push((Sfx::Mine, Some(at)))
+                            }
+                            ResourceKind::Food => {}
+                        }
                     }
                 }
                 Order::Build { .. } if gen_range(0.0, 1.0) < 5.0 * dt => {
                     let at = WPos::new(e.pos.x + 0.3 * dir, e.pos.y);
                     self.spark(at, 0.3, Color::new(0.75, 0.6, 0.38, 1.0), 0.7, 0.5);
                     self.puff(at, 0.1, Color::new(0.75, 0.68, 0.55, 0.3), 0.05, 0.6);
+                    self.events.push((Sfx::Hammer, Some(at)));
                 }
                 _ => {}
             }
@@ -344,8 +394,17 @@ impl Fx {
             // Melee hits land immediately, arrows when their flight ends.
             let fresh = fx.ttl > EFFECT_TTL - f.sim_dt - 1e-3;
             let landing = fx.ttl <= f.sim_dt + 1e-3;
-            if (fx.ranged && !landing) || (!fx.ranged && !fresh) || !visible(fx.to) {
+            if !visible(fx.to) {
                 continue;
+            }
+            if fx.ranged && fresh {
+                self.events.push((Sfx::Shoot, Some(fx.from)));
+            }
+            if (fx.ranged && !landing) || (!fx.ranged && !fresh) {
+                continue;
+            }
+            if !fx.ranged {
+                self.events.push((Sfx::Hit, Some(fx.to)));
             }
             for _ in 0..3 {
                 self.spark(fx.to, 0.35, Color::new(1.0, 0.9, 0.6, 1.0), 0.9, 0.35);

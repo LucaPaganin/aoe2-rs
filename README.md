@@ -14,6 +14,9 @@ procedurally generated map.
 
 ## Running
 
+On Linux the audio backend needs ALSA headers to build
+(`sudo apt install libasound2-dev pkg-config`). Pass `--mute` to start without sound.
+
 ```sh
 cargo run --release -p realms-client            # random map
 cargo run --release -p realms-client -- 42      # fixed seed
@@ -112,6 +115,6 @@ Ideas for the next steps, roughly in order:
 3. ~~Ages and upgrades~~ (done)
 4. ~~Cavalry, siege, armor and attack bonuses~~ (done); towers and a stronger, adaptive AI next
 5. Walls, towers and garrisoning
-6. ~~Procedural animation and particles~~ (done); multi-frame sprites and sound
+6. ~~Procedural animation, particles and sound~~ (done); multi-frame sprites
 7. ~~Save/load and replays~~ (done)
 8. ~~Lockstep multiplayer~~ (done)

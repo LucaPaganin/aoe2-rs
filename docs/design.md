@@ -32,6 +32,7 @@ Everything is original: name, units, buildings, art and audio.
 | 2026-12-15 | Watch Tower and Wall (Iron Age). Towers and the Town Hall shoot enemy units in range; each garrisoned unit (right-click a friendly tower/hall) adds an arrow per volley and units pop out when the building falls. Walls are 1×1 stone blocks that block pathing; units attack them like any building. |
 | 2026-12-15 | Dense forest blocks line of sight (Bresenham ray per tile in the sight radius, `Vision::blocked`). The opacity grid is computed once per vision update in `World::opacity_grid`; lone trees do not block, so the fog does not get speckled. The client needed no change: it renders the sim's vision. |
 | 2026-12-15 | Group moves form a battle line facing the march direction (`World::formation_slots`): infantry in front, cavalry/siege next, archers and workers behind; units keep their left-to-right order within a rank. A multi-unit Move/AttackMove sets `Entity::pace` to the slowest unit's speed, cleared by any new order, so the group arrives together. Control groups are client-only UI state. |
+| 2026-12-15 | Sound effects are synthesised in code at startup (`client/src/sound.rs`: sine sweeps, filtered noise, short melodies → WAV bytes → macroquad audio); no audio files. Events come from the same world-watching code as the visual effects (`Fx::events`), positional ones fade with distance from the screen centre, each effect has a minimum repeat interval. `--mute` disables audio; with no audio device the game still runs. Linux builds need `libasound2-dev`. No music yet. |
 
 > Decisions from the earlier planning chat (outside this repository) have not
 > been captured yet. Add them here when available and reconcile the code.
@@ -119,7 +120,7 @@ and targets enemies it has seen (or the mirrored corner when it has seen none).
 3. ~~Tech tiers and upgrades~~ (done: ages, 15 techs)
 4. ~~More units with armor and attack bonuses~~ (done: pikeman, rider, ram); more unit variety and a Castle-like unique unit later
 5. Walls, towers, garrisoning (gives stone a purpose)
-6. ~~Procedural animation (poses, death, particles)~~ (done); multi-frame sprites, more directions, sound
+6. ~~Procedural animation (poses, death, particles) and sound effects~~ (done); multi-frame sprites, more directions, music
 7. ~~Save/load and replays~~ (done)
 8. ~~Lockstep multiplayer~~ (done, 2 players, no lobby/reconnect)
 

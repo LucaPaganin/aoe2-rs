@@ -162,6 +162,18 @@ pub fn draw(game: &mut Game) {
         reveal: game.reveal_all,
         sim_dt,
     });
+    let listener = game
+        .cam
+        .to_world(vec2(screen_width() / 2.0, TOP_BAR + Camera::view_h() / 2.0));
+    let now = get_time();
+    match &mut game.sound {
+        Some(s) => {
+            for (sfx, at) in game.fx.events.drain(..) {
+                s.play(sfx, at, listener, now);
+            }
+        }
+        None => game.fx.events.clear(),
+    }
     game.fog.update(
         &game.world,
         game.me,
