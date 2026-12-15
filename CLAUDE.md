@@ -1,0 +1,71 @@
+# CLAUDE.md
+
+Guidance for Claude Code sessions working on this repository.
+
+## What this is
+
+**Ferrum Realms**: an original real-time strategy game in Rust, in the genre of
+classic historical RTS games (gather, build, train, fight). The repository is
+named `aoe2-rs` for historical reasons only.
+
+**Originality rule:** this is *not* a recreation of any existing game. Do not
+add names, civilizations, characters, art, sounds, music, maps or other assets
+taken from existing games. Genre mechanics (resources, workers, drop-off
+buildings, population cap, ages/tech tiers) are fine; give everything our own
+names and look.
+
+Design decisions and the roadmap live in [`docs/design.md`](docs/design.md).
+Read it before adding features and update it when a decision changes.
+
+## Layout
+
+```
+crates/sim/      realms-sim: headless, deterministic game logic, zero dependencies
+  src/data.rs      all stats and balance numbers (units, buildings, resources)
+  src/map.rs       terrain + occupancy grid
+  src/mapgen.rs    procedural 1v1 skirmish map
+  src/path.rs      A* (8-dir, no corner cutting, falls back to closest tile)
+  src/world.rs     entities, orders, Command API, fixed-tick step()
+  src/ai.rs        scripted opponent (issues ordinary Commands)
+  examples/headless.rs   AI-vs-AI match with per-minute economy report
+  tests/ai_match.rs      integration tests (AI matches, determinism)
+crates/client/   realms-client: macroquad window, camera, input, rendering, HUD
+```
+
+## Architectural rules
+
+- **The sim never depends on the client** or on any rendering/windowing crate.
+  Keep `realms-sim` dependency-free unless there is a strong reason.
+- **All game-state changes go through `World::issue(player, Command)`**, and time
+  advances only through `World::step()` (fixed 20 Hz, `DT = 0.05 s`). Humans and
+  AI use the same path. Never mutate `World` directly from the client.
+- **Determinism:** no wall-clock time, no `HashMap` iteration order, no
+  thread-dependent behaviour inside the sim. Randomness only via `rng::Rng`
+  seeded from the map seed. Entities live in a `BTreeMap` for stable order.
+- During `step()` each entity is temporarily removed from `entities` while it
+  updates. Queries that should include the entity itself must account for this
+  (see the population-cap handling in `update_building`).
+- Balance numbers belong in `data.rs`, not scattered through logic.
+- The client is a thin layer: selection, camera, UI state and drawing only.
+
+## Commands
+
+```sh
+cargo test --workspace --release        # unit + AI-vs-AI integration tests
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all
+cargo run --release -p realms-client -- [seed] [--spectate] [--speed N]
+cargo run --release -p realms-sim --example headless -- <seed> <minutes>
+```
+
+CI (`.github/workflows/ci.yml`) runs fmt check, clippy with `-D warnings` and
+the tests; keep all three green.
+
+## Working conventions
+
+- Add a unit test in the relevant module for new sim rules; use the headless
+  example to check that AI economies still develop after balance changes.
+- The client can be smoke-tested in this container with Xvfb
+  (`Xvfb :99 &` then `DISPLAY=:99 cargo run -p realms-client -- 42 --spectate`)
+  and screenshots via `import -window root`.
+- The user writes in Italian; code, comments and docs are in English.
