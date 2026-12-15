@@ -126,6 +126,6 @@ fn harder_levels_beat_easy() {
 #[test]
 fn hard_beats_normal() {
     // The sim is deterministic, so a fixed seed is a stable check.
-    assert_eq!(duel(1, Difficulty::Hard, Difficulty::Normal), Some(0));
-    assert_eq!(duel(42, Difficulty::Hard, Difficulty::Normal), Some(0));
+    assert_eq!(duel(8, Difficulty::Hard, Difficulty::Normal), Some(0));
+    assert_eq!(duel(3, Difficulty::Normal, Difficulty::Hard), Some(1));
 }

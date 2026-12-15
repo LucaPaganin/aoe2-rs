@@ -585,7 +585,7 @@ impl NodeKind {
         match self {
             Self::Tree => 100.0,
             Self::Berries => 150.0,
-            Self::GoldMine => 400.0,
+            Self::GoldMine => 800.0,
             Self::StoneMine => 300.0,
         }
     }
