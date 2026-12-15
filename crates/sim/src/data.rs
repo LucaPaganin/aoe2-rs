@@ -117,6 +117,8 @@ pub struct UnitStats {
     pub cooldown: f32,
     /// Auto-acquire radius in tiles.
     pub sight: f32,
+    /// Body radius in tiles, used for unit-to-unit collision.
+    pub radius: f32,
     pub cost: Stock,
     /// Seconds to train.
     pub train_time: f32,
@@ -131,6 +133,7 @@ const WORKER: UnitStats = UnitStats {
     range: 1,
     cooldown: 1.5,
     sight: 5.0,
+    radius: 0.24,
     cost: Stock::new(50, 0, 0, 0),
     train_time: 8.0,
 };
@@ -143,6 +146,7 @@ const SOLDIER: UnitStats = UnitStats {
     range: 1,
     cooldown: 1.5,
     sight: 6.0,
+    radius: 0.30,
     cost: Stock::new(60, 0, 20, 0),
     train_time: 10.0,
 };
@@ -155,6 +159,7 @@ const ARCHER: UnitStats = UnitStats {
     range: 4,
     cooldown: 1.8,
     sight: 7.0,
+    radius: 0.27,
     cost: Stock::new(0, 25, 45, 0),
     train_time: 12.0,
 };

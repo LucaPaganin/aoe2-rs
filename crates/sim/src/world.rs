@@ -14,6 +14,12 @@ pub const DT: f32 = 1.0 / TICKS_PER_SECOND as f32;
 pub const POP_LIMIT: u32 = 200;
 pub const CARRY_CAPACITY: f32 = 10.0;
 pub const MAX_QUEUE: usize = 5;
+/// Fraction of a unit overlap corrected per tick.
+const SEPARATION_STRENGTH: f32 = 0.5;
+/// Largest distance a unit is pushed in one tick (tiles).
+const SEPARATION_MAX_STEP: f32 = 0.08;
+/// Upper bound for the sum of two unit radii; lets the sweep stop early.
+const SEPARATION_REACH: f32 = 0.7;
 /// Visibility is refreshed every this many ticks.
 const VISION_INTERVAL: u64 = 4;
 /// How far a gatherer looks for a new node when its current one runs out.
@@ -799,6 +805,8 @@ impl World {
             self.entities.insert(id, e);
         }
 
+        self.separate_units();
+
         // Remove the dead and depleted.
         let dead: Vec<EntityId> = self
             .entities
@@ -824,6 +832,133 @@ impl World {
             self.update_vision();
         }
         self.tick += 1;
+    }
+
+    /// Soft collision: units that overlap push each other apart.
+    ///
+    /// Units that are working or fighting in place hold their ground, moving
+    /// units yield a little and idle ones yield the most, so a column can walk
+    /// through a crowd and idle groups spread out. Pushes never move a unit
+    /// onto an unwalkable tile.
+    fn separate_units(&mut self) {
+        struct U {
+            id: EntityId,
+            pos: Vec2,
+            radius: f32,
+            priority: f32,
+            /// Unit vector towards the next waypoint, for units that are walking.
+            heading: Option<Vec2>,
+        }
+        let mut units: Vec<U> = self
+            .entities
+            .values()
+            .filter(|e| e.alive())
+            .filter_map(|e| {
+                let kind = e.unit_kind()?;
+                let working = e.path.is_empty()
+                    && matches!(
+                        e.order,
+                        Order::Attack { .. } | Order::Gather { .. } | Order::Build { .. }
+                    );
+                let priority = if working {
+                    8.0
+                } else if e.order == Order::Idle {
+                    1.0
+                } else {
+                    4.0
+                };
+                let heading = e.path.last().and_then(|w| {
+                    let d = w.center() - e.pos;
+                    (d.length() > 1e-4).then(|| d * (1.0 / d.length()))
+                });
+                Some(U {
+                    id: e.id,
+                    pos: e.pos,
+                    radius: kind.stats().radius,
+                    priority,
+                    heading,
+                })
+            })
+            .collect();
+        // Sweep along x so only nearby pairs are compared.
+        units.sort_by(|a, b| a.pos.x.total_cmp(&b.pos.x).then(a.id.cmp(&b.id)));
+
+        let mut push = vec![Vec2::default(); units.len()];
+        for i in 0..units.len() {
+            for j in i + 1..units.len() {
+                let dx = units[j].pos.x - units[i].pos.x;
+                if dx >= SEPARATION_REACH {
+                    break;
+                }
+                let dy = units[j].pos.y - units[i].pos.y;
+                let min = units[i].radius + units[j].radius;
+                let d2 = dx * dx + dy * dy;
+                if d2 >= min * min {
+                    continue;
+                }
+                let d = d2.sqrt();
+                let (nx, ny) = if d > 1e-4 {
+                    (dx / d, dy / d)
+                } else {
+                    // Exactly on top of each other: pick a stable direction.
+                    let h = units[i].id.0.wrapping_mul(2_654_435_761) ^ units[j].id.0;
+                    let a = (h % 360) as f32 * std::f32::consts::PI / 180.0;
+                    (a.cos(), a.sin())
+                };
+                let correction = (min - d) * SEPARATION_STRENGTH;
+                let total = units[i].priority + units[j].priority;
+                let (share_i, share_j) = (units[j].priority / total, units[i].priority / total);
+                push[i].x -= nx * correction * share_i;
+                push[i].y -= ny * correction * share_i;
+                push[j].x += nx * correction * share_j;
+                push[j].y += ny * correction * share_j;
+            }
+        }
+
+        for (u, p) in units.iter().zip(push) {
+            let len = p.length();
+            if len < 1e-6 {
+                continue;
+            }
+            // A walking unit is never pushed backwards (that could pin it at the
+            // edge of its destination); the blocked part turns into a sidestep.
+            let p = match u.heading {
+                Some(h) if p.x * h.x + p.y * h.y < 0.0 => {
+                    let along = p.x * h.x + p.y * h.y;
+                    let side = along.abs() * 0.5;
+                    Vec2::new(
+                        p.x - h.x * along - h.y * side,
+                        p.y - h.y * along + h.x * side,
+                    )
+                }
+                _ => p,
+            };
+            let len = p.length();
+            if len < 1e-6 {
+                continue;
+            }
+            let p = if len > SEPARATION_MAX_STEP {
+                p * (SEPARATION_MAX_STEP / len)
+            } else {
+                p
+            };
+            let walkable = |v: Vec2| self.map.is_walkable(TilePos::from_vec(v));
+            let full = Vec2::new(u.pos.x + p.x, u.pos.y + p.y);
+            let along_x = Vec2::new(u.pos.x + p.x, u.pos.y);
+            let along_y = Vec2::new(u.pos.x, u.pos.y + p.y);
+            let new_pos = if walkable(full) {
+                Some(full)
+            } else if walkable(along_x) {
+                Some(along_x)
+            } else if walkable(along_y) {
+                Some(along_y)
+            } else {
+                None
+            };
+            if let (Some(np), Some(e)) = (new_pos, self.entities.get_mut(&u.id)) {
+                e.pos = np;
+            }
+        }
     }
 
     fn update_defeat(&mut self) {
@@ -1490,5 +1625,119 @@ mod tests {
         assert_eq!(r, Err(CommandError::InvalidPlacement));
         assert_eq!(w.players[0].stock.wood, 200);
         assert!(w.can_place_for(0, BuildingKind::House, TilePos::new(6, 6)));
+    }
+
+    fn min_pair_distance(w: &World, ids: &[EntityId]) -> f32 {
+        let mut best = f32::MAX;
+        for (i, a) in ids.iter().enumerate() {
+            for b in &ids[i + 1..] {
+                best = best.min(w.entities[a].pos.distance(w.entities[b].pos));
+            }
+        }
+        best
+    }
+
+    #[test]
+    fn stacked_units_spread_out() {
+        let mut w = world();
+        let ids: Vec<_> = (0..8)
+            .map(|_| w.spawn_unit(0, UnitKind::Soldier, Vec2::new(10.5, 10.5)))
+            .collect();
+        run(&mut w, 5.0);
+        assert!(
+            min_pair_distance(&w, &ids) > 0.5,
+            "min distance {}",
+            min_pair_distance(&w, &ids)
+        );
+    }
+
+    #[test]
+    fn pushing_never_enters_blocked_tiles() {
+        let mut w = world();
+        for y in 0..40 {
+            w.map
+                .set_terrain(TilePos::new(12, y), crate::map::Terrain::Water);
+        }
+        w.spawn_building(0, BuildingKind::House, TilePos::new(8, 8), true)
+            .unwrap();
+        let ids: Vec<_> = (0..12)
+            .map(|_| w.spawn_unit(0, UnitKind::Soldier, Vec2::new(11.5, 10.5)))
+            .collect();
+        run(&mut w, 10.0);
+        for id in ids {
+            assert!(
+                w.map.terrain(w.entities[&id].tile()) == crate::map::Terrain::Grass
+                    && w.map.occupant(w.entities[&id].tile()).is_none(),
+                "unit ended on a blocked tile"
+            );
+        }
+    }
+
+    #[test]
+    fn group_move_ends_separated_and_idle() {
+        let mut w = world();
+        let ids: Vec<_> = (0..10)
+            .map(|i| w.spawn_unit(0, UnitKind::Soldier, Vec2::new(5.5, 5.5 + i as f32 * 0.1)))
+            .collect();
+        w.issue(
+            0,
+            Command::Move {
+                units: ids.clone(),
+                target: Vec2::new(25.5, 20.5),
+            },
+        )
+        .unwrap();
+        run(&mut w, 30.0);
+        assert!(ids.iter().all(|id| w.entities[id].order == Order::Idle));
+        assert!(
+            min_pair_distance(&w, &ids) > 0.5,
+            "min distance {}",
+            min_pair_distance(&w, &ids)
+        );
+    }
+
+    #[test]
+    fn moving_unit_pushes_idle_unit_aside() {
+        let mut w = world();
+        let idle = w.spawn_unit(0, UnitKind::Soldier, Vec2::new(15.5, 10.5));
+        let walker = w.spawn_unit(0, UnitKind::Soldier, Vec2::new(10.5, 10.5));
+        w.issue(
+            0,
+            Command::Move {
+                units: vec![walker],
+                target: Vec2::new(15.5, 10.5),
+            },
+        )
+        .unwrap();
+        run(&mut w, 10.0);
+        assert_eq!(w.entities[&walker].order, Order::Idle);
+        // The walker reached the target area and the two ended up apart.
+        assert!(w.entities[&walker].pos.distance(Vec2::new(15.5, 10.5)) < 1.2);
+        assert!(w.entities[&walker].pos.distance(w.entities[&idle].pos) > 0.5);
+    }
+
+    #[test]
+    fn crowded_gatherers_do_not_livelock() {
+        let mut w = world();
+        w.spawn_building(0, BuildingKind::TownHall, TilePos::new(5, 5), true)
+            .unwrap();
+        let tree = w.spawn_node(NodeKind::Tree, TilePos::new(14, 6)).unwrap();
+        let workers: Vec<_> = (0..6)
+            .map(|i| w.spawn_unit(0, UnitKind::Worker, Vec2::new(9.5, 6.5 + i as f32 * 0.2)))
+            .collect();
+        w.issue(
+            0,
+            Command::Gather {
+                units: workers,
+                node: tree,
+            },
+        )
+        .unwrap();
+        run(&mut w, 60.0);
+        assert!(
+            w.players[0].stock.wood >= 230,
+            "wood = {}",
+            w.players[0].stock.wood
+        );
     }
 }

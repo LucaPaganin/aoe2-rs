@@ -21,6 +21,7 @@ Everything is original: name, units, buildings, art and audio.
 | 2026-12-14 | Farms added as renewable (but depletable, 300 food) food source: without them economies stalled once berries ran out. |
 | 2026-12-15 | Decisions and conventions are kept in the repo (`CLAUDE.md`, this file) so they survive across sessions. |
 | 2026-12-15 | Fog of war is part of the sim, per player: tiles are visible (in sight now), explored (seen once) or unexplored. Radius-based sight (units `sight`, buildings `BuildingKind::sight`), no terrain line-of-sight yet. Seen buildings/resources stay as *ghosts* (last-seen snapshot) until the spot is seen again. The AI follows the same rules and scouts the mirrored corner when it knows nothing about the enemy. |
+| 2026-12-15 | Unit collision is *soft*: after each tick overlapping units push each other apart (`World::separate_units`, body radius in `UnitStats`). Working/fighting units hold ground (priority 8), walking units 4, idle units 1 (they yield most). Walking units are never pushed backwards, only sideways, so crowds cannot pin a unit at the edge of its destination. Pushes never enter unwalkable tiles. Units do not block pathfinding. |
 | 2026-12-15 | Graphics: top-down 3/4 view with procedural sprites painted in code at startup (`client/src/art.rs`): supersampled, lit, packed in one atlas; terrain baked to a texture with shorelines. No external assets for now; real hand-made sprites can replace atlas entries later. |
 
 > Decisions from the earlier planning chat (outside this repository) have not
@@ -71,7 +72,7 @@ and targets enemies it has seen (or the mirrored corner when it has seen none).
 - Fog of war is radius-only: no line of sight blocked by terrain or forests.
 - Units chasing a target keep chasing it after it leaves their sight.
 - The AI only scouts by guessing the mirrored map corner; it has no dedicated scouts.
-- Units overlap (no collision/separation); group moves use a simple formation.
+- Collision is soft only: units never block each other's paths, so a dense column squeezes through chokepoints by pushing; group moves use a simple spread-out formation, not true formations.
 - No armor or damage bonuses; combat is plain HP minus attack.
 - Stone has no use yet besides the Town Hall.
 - Only one map type and one AI difficulty.
@@ -80,7 +81,7 @@ and targets enemies it has seen (or the mirrored corner when it has seen none).
 ## Roadmap
 
 1. ~~Fog of war~~ (done); line of sight blocked by forests/hills
-2. Unit collision / separation, better group movement
+2. ~~Unit collision / separation~~ (done); formations and better group movement
 3. Tech tiers ("eras") and upgrades at a research building
 4. More units (cavalry, siege) with armor and attack bonuses
 5. Walls, towers, garrisoning (gives stone a purpose)
