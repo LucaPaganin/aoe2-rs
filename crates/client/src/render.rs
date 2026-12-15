@@ -225,7 +225,7 @@ fn update_anims(game: &mut Game) {
             }
         }
         if a.moving {
-            a.walk += dt * 8.0;
+            a.walk += dt * 9.0;
         }
         a.last = e.pos;
     }
@@ -603,7 +603,7 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
     let owner = e.owner.unwrap_or(0);
     let anim = game.anim.get(&e.id).copied().unwrap_or_default();
     let frame = if anim.moving {
-        (anim.walk as i32 % 2) as u8
+        (anim.walk as i32).rem_euclid(art::WALK_FRAMES as i32) as u8
     } else {
         0
     };

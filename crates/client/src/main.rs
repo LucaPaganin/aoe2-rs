@@ -783,6 +783,11 @@ impl Game {
                 self.selection.clear();
             }
         }
+        if is_key_pressed(KeyCode::F2) {
+            if let Some(s) = &mut self.sound {
+                s.toggle_music();
+            }
+        }
         if is_key_pressed(KeyCode::P) && self.net.is_none() {
             self.paused = !self.paused;
         }

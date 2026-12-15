@@ -58,6 +58,7 @@ cargo run --release -p realms-sim --example headless -- <seed> <minutes>
 | `F5` | Save the game to `ferrum-save.txt` (single player) |
 | `Space` | Centre on your Town Hall |
 | `P`, `+`/`-` | Pause, game speed |
+| `F2` | Music on/off |
 
 You win when the rival has no units or buildings left.
 
@@ -113,8 +114,8 @@ Ideas for the next steps, roughly in order:
 1. ~~Line of sight blocked by forests~~ (done)
 2. ~~Formations and group movement~~ (done: battle line, slowest-unit pace, control groups)
 3. ~~Ages and upgrades~~ (done)
-4. ~~Cavalry, siege, armor and attack bonuses~~ (done); towers and a stronger, adaptive AI next
-5. Walls, towers and garrisoning
-6. ~~Procedural animation, particles and sound~~ (done); multi-frame sprites
+4. ~~Cavalry, siege, armor and attack bonuses~~ (done)
+5. ~~Walls, towers and garrisoning~~ (done)
+6. ~~Procedural animation, particles, sound, music, walk cycles~~ (done)
 7. ~~Save/load and replays~~ (done)
 8. ~~Lockstep multiplayer~~ (done)

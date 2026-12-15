@@ -339,7 +339,7 @@ impl Art {
                 buildings.insert((kind, player), p.add(canvas, 0.0, overhang));
             }
             for kind in UnitKind::ALL {
-                for frame in 0..2 {
+                for frame in 0..WALK_FRAMES {
                     let (canvas, ax, ay) = paint_unit(kind, pc, frame);
                     units.insert((kind, player, frame), p.add(canvas, ax, ay));
                 }
@@ -1182,6 +1182,14 @@ fn paint_building(kind: BuildingKind, pc: C) -> (Canvas, f32) {
 // Units
 // ---------------------------------------------------------------------------
 
+/// Frames in a walk cycle (frame 0 is also the idle pose).
+pub const WALK_FRAMES: u8 = 4;
+
+/// Leg swing in `-1..=1` for a walk frame: 0, +1, 0, -1.
+fn stride(frame: u8) -> f32 {
+    (frame as f32 / WALK_FRAMES as f32 * std::f32::consts::TAU).sin()
+}
+
 /// Returns the canvas and the entity anchor inside it (tiles).
 fn paint_unit(kind: UnitKind, pc: C, frame: u8) -> (Canvas, f32, f32) {
     match kind {
@@ -1198,11 +1206,9 @@ fn paint_foot_unit(kind: UnitKind, pc: C, frame: u8) -> Canvas {
     let leather = hex(0x4a3020);
     let steel = hex(0xc8ccd4);
     let wood = hex(0x7a5232);
-    let (l1, l2) = if frame == 0 {
-        (0.0, 0.0)
-    } else {
-        (-0.05, 0.03)
-    };
+    // Walk cycle: neutral, step, neutral, step with the other leg.
+    let swing = stride(frame);
+    let (l1, l2) = (-0.055 * swing, 0.055 * swing);
 
     if kind == UnitKind::Archer {
         // Quiver on the back.
@@ -1315,11 +1321,7 @@ fn paint_rider(pc: C, frame: u8) -> Canvas {
     let dark = hex(0x2c1a10);
     let steel = hex(0xc8ccd4);
     let skin = hex(0xe2b48c);
-    let (a, b) = if frame == 0 {
-        (0.05, -0.05)
-    } else {
-        (-0.06, 0.06)
-    };
+    let (a, b) = (0.07 * stride(frame), -0.07 * stride(frame));
     // Far legs, body, near legs.
     for (x, off) in [(0.45, a), (0.95, b)] {
         c.line(x, 0.72, x + off, 1.02, 0.06, shade(coat, 0.7));
@@ -1370,7 +1372,7 @@ fn paint_ram(pc: C, frame: u8) -> Canvas {
     for x in [0.4, 1.15] {
         c.blob(x, 0.82, 0.13, 0.13, dark, 2);
         c.ellipse(x, 0.82, 0.04, 0.04, hex(0x8a8a8a));
-        let ang = if frame == 0 { 0.0f32 } else { 0.7 };
+        let ang = frame as f32 * 0.4;
         for k in 0..2 {
             let a = ang + k as f32 * 1.57;
             c.line(

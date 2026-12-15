@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 
-use macroquad::audio::{load_sound_from_bytes, play_sound, PlaySoundParams, Sound};
+use macroquad::audio::{load_sound_from_bytes, play_sound, stop_sound, PlaySoundParams, Sound};
 use realms_sim::math::Vec2 as WPos;
 
 const RATE: u32 = 22_050;
@@ -193,6 +193,75 @@ fn synth(sfx: Sfx) -> Vec<f32> {
     }
 }
 
+fn midi_hz(note: f32) -> f32 {
+    440.0 * 2f32.powf((note - 69.0) / 12.0)
+}
+
+/// A calm, slowly moving loop in A minor: pad chords, a plucked arpeggio and
+/// a soft bass. Tails that run past the end wrap round to the start, so the
+/// loop has no seam.
+fn music() -> Vec<f32> {
+    // (root, minor?) per chord, four seconds each.
+    const PROGRESSION: [(f32, bool); 8] = [
+        (57.0, true),
+        (53.0, false),
+        (60.0, false),
+        (55.0, false),
+        (57.0, true),
+        (53.0, false),
+        (55.0, false),
+        (52.0, false),
+    ];
+    let chord_secs = 4.0;
+    let total = (PROGRESSION.len() as f32 * chord_secs * RATE as f32) as usize;
+    let mut out = vec![0.0f32; total];
+    for (i, &(root, minor)) in PROGRESSION.iter().enumerate() {
+        let start = (i as f32 * chord_secs * RATE as f32) as usize;
+        let third = if minor { 3.0 } else { 4.0 };
+        let tones = [root + 12.0, root + 12.0 + third, root + 12.0 + 7.0];
+        // Pad: slow attack and release, slightly detuned pairs.
+        for &n in &tones {
+            for detune in [-0.12f32, 0.12] {
+                let f = midi_hz(n) * 2f32.powf(detune / 12.0);
+                let len = (chord_secs * 1.5 * RATE as f32) as usize;
+                let mut phase = 0.0;
+                let note: Vec<f32> = (0..len)
+                    .map(|k| {
+                        let t = k as f32 / len as f32;
+                        phase += TAU * f / RATE as f32;
+                        let env = (t * 9.0).min(1.0) * (1.0 - t).powf(1.6);
+                        (phase.sin() + 0.25 * (2.0 * phase).sin()) * env
+                    })
+                    .collect();
+                mix_into(&mut out, &note, start, 0.07);
+            }
+        }
+        // Bass.
+        let bass = sweep(
+            midi_hz(root - 12.0),
+            midi_hz(root - 12.0),
+            chord_secs * 1.2,
+            1.3,
+        );
+        mix_into(&mut out, &bass, start, 0.16);
+        // Arpeggio: eight plucks per chord.
+        let pattern = [0usize, 1, 2, 1, 2, 1, 0, 1];
+        for (k, &p) in pattern.iter().enumerate() {
+            let at = start + (k as f32 * 0.5 * RATE as f32) as usize;
+            let pluck = sweep(midi_hz(tones[p] + 12.0), midi_hz(tones[p] + 12.0), 1.1, 5.5);
+            mix_into(&mut out, &pluck, at, 0.06);
+        }
+    }
+    // Wrap the overflowing tail onto the start.
+    if out.len() > total {
+        let tail: Vec<f32> = out.split_off(total);
+        for (i, v) in tail.iter().enumerate() {
+            out[i % total] += v;
+        }
+    }
+    out
+}
+
 fn wav(samples: &[f32]) -> Vec<u8> {
     let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs())).max(1e-6);
     let data: Vec<u8> = samples
@@ -218,6 +287,8 @@ fn wav(samples: &[f32]) -> Vec<u8> {
 
 pub struct Sounds {
     sounds: HashMap<Sfx, Sound>,
+    music: Option<Sound>,
+    music_on: bool,
     last_played: HashMap<Sfx, f64>,
     pub volume: f32,
 }
@@ -230,11 +301,33 @@ impl Sounds {
             let bytes = wav(&synth(sfx));
             sounds.insert(sfx, load_sound_from_bytes(&bytes).await.ok()?);
         }
-        Some(Self {
+        let music = load_sound_from_bytes(&wav(&music())).await.ok();
+        let mut me = Self {
             sounds,
+            music,
+            music_on: false,
             last_played: HashMap::new(),
             volume: 1.0,
-        })
+        };
+        me.toggle_music();
+        Some(me)
+    }
+
+    /// Starts or stops the background music.
+    pub fn toggle_music(&mut self) {
+        let Some(m) = &self.music else { return };
+        self.music_on = !self.music_on;
+        if self.music_on {
+            play_sound(
+                m,
+                PlaySoundParams {
+                    looped: true,
+                    volume: 0.55 * self.volume,
+                },
+            );
+        } else {
+            stop_sound(m);
+        }
     }
 
     /// Plays `sfx`; positional sounds fade with distance from `listener`.
@@ -282,6 +375,15 @@ mod tests {
             assert!(s.iter().all(|v| v.is_finite()), "{sfx:?} has NaN");
             assert!(s.iter().any(|v| v.abs() > 0.05), "{sfx:?} is silent");
         }
+    }
+
+    #[test]
+    fn music_loops_and_stays_quiet_and_finite() {
+        let m = music();
+        assert_eq!(m.len(), (8.0 * 4.0 * RATE as f32) as usize);
+        assert!(m.iter().all(|v| v.is_finite()));
+        let peak = m.iter().fold(0.0f32, |a, v| a.max(v.abs()));
+        assert!(peak > 0.05 && peak < 2.0, "peak {peak}");
     }
 
     #[test]
