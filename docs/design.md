@@ -143,3 +143,7 @@ and targets enemies it has seen (or the mirrored corner when it has seen none).
   8 mines, and the AI builds extra camps when gold/wood run short.
 - Worker shares are damped by stockpile (no 6000 idle food).
 - Hard vs. Normal is only slightly in Hard's favour.
+- Measured over seeds 2-10 (both seats, 30 min): most Hard-vs-Normal games
+  end without a winner (gold runs out, armies are spent), and the finished
+  ones are split. Hard's edge is therefore not statistically established;
+  Easy-vs-others is. Next step would be late-game gold/expansion logic.
