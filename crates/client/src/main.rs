@@ -3,6 +3,7 @@
 //! Owns the window, camera, selection and input; everything that affects the
 //! game goes through `World::issue` as a `Command`, just like the AI.
 
+mod art;
 mod render;
 
 use macroquad::prelude::*;
@@ -54,8 +55,8 @@ impl Camera {
         let t = self.tile_px();
         let max_x = (map_w as f32 * t - screen_width()).max(0.0);
         let max_y = (map_h as f32 * t - Self::view_h()).max(0.0);
-        self.offset.x = self.offset.x.clamp(-t * 2.0, max_x + t * 2.0);
-        self.offset.y = self.offset.y.clamp(-t * 2.0, max_y + t * 2.0);
+        self.offset.x = self.offset.x.clamp(0.0, max_x);
+        self.offset.y = self.offset.y.clamp(0.0, max_y);
     }
 }
 
@@ -77,7 +78,14 @@ pub enum Action {
     Rally,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Icon {
+    Building(BuildingKind),
+    Unit(UnitKind),
+}
+
 pub struct Button {
+    pub icon: Option<Icon>,
     pub label: &'static str,
     pub detail: String,
     pub key: KeyCode,
@@ -107,6 +115,8 @@ pub struct Game {
     pub message: Option<(String, f32)>,
     pub markers: Vec<Marker>,
     pub minimap: render::Minimap,
+    pub art: art::Art,
+    pub anim: render::AnimMap,
     acc: f32,
     last_middle: Option<Vec2>,
 }
@@ -122,6 +132,7 @@ impl Game {
             cam.center_on(home);
         }
         let minimap = render::Minimap::new(&world);
+        let art = art::Art::new(&world);
         Self {
             world,
             ai: AiController::new(1),
@@ -137,6 +148,8 @@ impl Game {
             message: None,
             markers: Vec::new(),
             minimap,
+            art,
+            anim: Default::default(),
             acc: 0.0,
             last_middle: None,
         }
@@ -218,6 +231,7 @@ impl Game {
                 let keys = [(KeyCode::Q, "Q"), (KeyCode::W, "W"), (KeyCode::E, "E")];
                 for (&unit, &(key, key_name)) in stats.trains.iter().zip(keys.iter()) {
                     out.push(Button {
+                        icon: Some(Icon::Unit(unit)),
                         label: unit.stats().name,
                         detail: unit.stats().cost.label(),
                         key,
@@ -227,6 +241,7 @@ impl Game {
                 }
                 if !stats.trains.is_empty() {
                     out.push(Button {
+                        icon: None,
                         label: "Rally",
                         detail: "point".into(),
                         key: KeyCode::R,
@@ -236,6 +251,7 @@ impl Game {
                 }
                 if !e.queue.is_empty() {
                     out.push(Button {
+                        icon: None,
                         label: "Cancel",
                         detail: "last".into(),
                         key: KeyCode::X,
@@ -258,6 +274,7 @@ impl Game {
             ];
             for (kind, key, key_name) in keys {
                 out.push(Button {
+                    icon: Some(Icon::Building(kind)),
                     label: kind.stats().name,
                     detail: kind.stats().cost.label(),
                     key,
@@ -268,6 +285,7 @@ impl Game {
         }
         if !self.selected_units(false).is_empty() {
             out.push(Button {
+                icon: None,
                 label: "Attack-move",
                 detail: String::new(),
                 key: KeyCode::A,
@@ -275,6 +293,7 @@ impl Game {
                 action: Action::AttackMove,
             });
             out.push(Button {
+                icon: None,
                 label: "Stop",
                 detail: String::new(),
                 key: KeyCode::S,
@@ -649,7 +668,7 @@ fn window_conf() -> Conf {
 
 #[macroquad::main(window_conf)]
 async fn main() {
-    // Usage: ferrum-realms [seed] [--spectate] [--speed N]
+    // Usage: ferrum-realms [seed] [--spectate] [--speed N] [--zoom Z]
     let args: Vec<String> = std::env::args().skip(1).collect();
     let seed = args
         .iter()
@@ -657,6 +676,17 @@ async fn main() {
         .unwrap_or_else(|| macroquad::miniquad::date::now() as u64);
     let spectate = args.iter().any(|a| a == "--spectate");
     let mut game = Game::new(seed, spectate);
+    if let Some(z) = args
+        .iter()
+        .position(|a| a == "--zoom")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|s| s.parse::<f32>().ok())
+    {
+        game.cam.zoom = z.clamp(0.4, 2.5);
+        if let Some(home) = mapgen::home_of(&game.world, game.me) {
+            game.cam.center_on(home);
+        }
+    }
     if let Some(i) = args.iter().position(|a| a == "--speed") {
         if let Some(n) = args.get(i + 1).and_then(|s| s.parse::<usize>().ok()) {
             game.speed_idx = n.min(SPEEDS.len() - 1);

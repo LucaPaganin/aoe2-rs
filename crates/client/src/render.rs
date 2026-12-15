@@ -1,27 +1,33 @@
-//! Drawing: world, HUD and minimap. Placeholder geometric art only.
+//! Drawing: world, HUD and minimap, using the procedural sprites in `art`.
 
 use macroquad::prelude::*;
-use realms_sim::data::{BuildingKind, NodeKind, ResourceKind};
+use realms_sim::data::{BuildingKind, NodeKind, ResourceKind, FARM_FOOD};
 use realms_sim::map::Terrain;
 use realms_sim::math::{TilePos, Vec2 as WPos};
 use realms_sim::world::{Entity, EntityKind, Order, World, CARRY_CAPACITY};
-use realms_sim::UnitKind;
+use realms_sim::{EntityId, UnitKind};
 
-use crate::{Action, Button, Camera, Game, Mode, MINIMAP, PANEL_H, TOP_BAR};
+use crate::art::{self, Sprite, MILL_HUB};
+use crate::{Action, Button, Camera, Game, Icon, Mode, MINIMAP, PANEL_H, TOP_BAR};
 
-const GRASS_A: Color = Color::new(0.31, 0.48, 0.24, 1.0);
-const GRASS_B: Color = Color::new(0.33, 0.50, 0.26, 1.0);
-const WATER: Color = Color::new(0.20, 0.37, 0.63, 1.0);
-const PANEL_BG: Color = Color::new(0.12, 0.11, 0.10, 0.96);
-const BUTTON_BG: Color = Color::new(0.24, 0.22, 0.19, 1.0);
-const BUTTON_W: f32 = 104.0;
-const BUTTON_H: f32 = 46.0;
+const PANEL_BG: Color = Color::new(0.16, 0.12, 0.08, 0.97);
+const PANEL_EDGE: Color = Color::new(0.62, 0.48, 0.26, 1.0);
+const BUTTON_BG: Color = Color::new(0.27, 0.21, 0.14, 1.0);
+const BUTTON_W: f32 = 124.0;
+const BUTTON_H: f32 = 48.0;
+
+/// Per-unit animation state kept by the client (the sim has no facing).
+#[derive(Clone, Copy, Default)]
+pub struct UnitAnim {
+    last: WPos,
+    pub facing_left: bool,
+    pub walk: f32,
+    pub moving: bool,
+}
 
 pub fn player_color(p: Option<u8>) -> Color {
     match p {
-        Some(0) => Color::new(0.25, 0.50, 0.95, 1.0),
-        Some(1) => Color::new(0.90, 0.25, 0.20, 1.0),
-        Some(_) => Color::new(0.9, 0.8, 0.2, 1.0),
+        Some(p) => art::to_color(art::player_rgb(p)),
         None => GRAY,
     }
 }
@@ -35,26 +41,6 @@ fn resource_color(r: ResourceKind) -> Color {
     }
 }
 
-fn building_label(k: BuildingKind) -> &'static str {
-    match k {
-        BuildingKind::TownHall => "TH",
-        BuildingKind::House => "H",
-        BuildingKind::Barracks => "BR",
-        BuildingKind::LumberCamp => "LC",
-        BuildingKind::Mill => "ML",
-        BuildingKind::MiningCamp => "MC",
-        BuildingKind::Farm => "",
-    }
-}
-
-fn unit_letter(k: UnitKind) -> &'static str {
-    match k {
-        UnitKind::Worker => "w",
-        UnitKind::Soldier => "S",
-        UnitKind::Archer => "A",
-    }
-}
-
 fn with_alpha(c: Color, a: f32) -> Color {
     Color::new(c.r, c.g, c.b, a)
 }
@@ -64,17 +50,24 @@ fn darker(c: Color, f: f32) -> Color {
 }
 
 fn bar(x: f32, y: f32, w: f32, frac: f32, color: Color) {
-    draw_rectangle(x, y, w, 4.0, Color::new(0.0, 0.0, 0.0, 0.7));
+    draw_rectangle(
+        x - 1.0,
+        y - 1.0,
+        w + 2.0,
+        6.0,
+        Color::new(0.0, 0.0, 0.0, 0.75),
+    );
     draw_rectangle(x, y, w * frac.clamp(0.0, 1.0), 4.0, color);
+    draw_rectangle(x, y, w * frac.clamp(0.0, 1.0), 1.5, with_alpha(WHITE, 0.25));
 }
 
 fn hp_color(frac: f32) -> Color {
     if frac > 0.6 {
-        GREEN
+        Color::new(0.35, 0.85, 0.3, 1.0)
     } else if frac > 0.3 {
-        YELLOW
+        Color::new(0.95, 0.8, 0.2, 1.0)
     } else {
-        RED
+        Color::new(0.9, 0.2, 0.15, 1.0)
     }
 }
 
@@ -89,9 +82,62 @@ fn centered_text(text: &str, x: f32, y: f32, size: u16, color: Color) {
     );
 }
 
+fn shadow_text(text: &str, x: f32, y: f32, size: f32, color: Color) {
+    draw_text(text, x + 1.0, y + 1.0, size, Color::new(0.0, 0.0, 0.0, 0.7));
+    draw_text(text, x, y, size, color);
+}
+
+/// Draws `sprite` so that its anchor lands on `anchor` (world tiles).
+fn draw_sprite(game: &Game, sprite: &Sprite, anchor: WPos, tint: Color, flip: bool) {
+    let t = game.cam.tile_px();
+    let tl = game
+        .cam
+        .to_screen(WPos::new(anchor.x - sprite.ax, anchor.y - sprite.ay));
+    draw_texture_ex(
+        &game.art.atlas,
+        tl.x,
+        tl.y,
+        tint,
+        DrawTextureParams {
+            dest_size: Some(vec2(sprite.w * t, sprite.h * t)),
+            source: Some(sprite.src),
+            flip_x: flip,
+            ..Default::default()
+        },
+    );
+}
+
+/// Draws the bottom `frac` of a sprite (buildings rising during construction).
+fn draw_sprite_partial(game: &Game, sprite: &Sprite, anchor: WPos, frac: f32, tint: Color) {
+    let t = game.cam.tile_px();
+    let frac = frac.clamp(0.0, 1.0);
+    let tl = game
+        .cam
+        .to_screen(WPos::new(anchor.x - sprite.ax, anchor.y - sprite.ay));
+    let hidden = sprite.h * (1.0 - frac);
+    let src = Rect::new(
+        sprite.src.x,
+        sprite.src.y + sprite.src.h * (1.0 - frac),
+        sprite.src.w,
+        sprite.src.h * frac,
+    );
+    draw_texture_ex(
+        &game.art.atlas,
+        tl.x,
+        tl.y + hidden * t,
+        tint,
+        DrawTextureParams {
+            dest_size: Some(vec2(sprite.w * t, sprite.h * frac * t)),
+            source: Some(src),
+            ..Default::default()
+        },
+    );
+}
+
 pub fn draw(game: &mut Game) {
-    clear_background(BLACK);
-    draw_terrain(&game.world, &game.cam);
+    update_anims(game);
+    clear_background(Color::new(0.05, 0.06, 0.05, 1.0));
+    draw_terrain(game);
     draw_entities(game);
     draw_effects(game);
     draw_overlays(game);
@@ -100,30 +146,78 @@ pub fn draw(game: &mut Game) {
     draw_banner(game);
 }
 
-fn visible_tiles(world: &World, cam: &Camera) -> (i32, i32, i32, i32) {
-    let a = cam.to_world(vec2(0.0, TOP_BAR));
-    let b = cam.to_world(vec2(screen_width(), screen_height() - PANEL_H));
-    (
-        (a.x.floor() as i32 - 1).max(0),
-        (a.y.floor() as i32 - 1).max(0),
-        (b.x.ceil() as i32 + 1).min(world.map.width),
-        (b.y.ceil() as i32 + 1).min(world.map.height),
-    )
+fn update_anims(game: &mut Game) {
+    let dt = get_frame_time().min(0.1);
+    let world = &game.world;
+    game.anim.retain(|id, _| world.entities.contains_key(id));
+    for e in world.entities.values() {
+        if e.unit_kind().is_none() {
+            continue;
+        }
+        let a = game.anim.entry(e.id).or_insert(UnitAnim {
+            last: e.pos,
+            ..Default::default()
+        });
+        let dx = e.pos.x - a.last.x;
+        let moved = e.pos.distance(a.last);
+        a.moving = moved > 1e-4;
+        if dx.abs() > 1e-3 {
+            a.facing_left = dx < 0.0;
+        } else if let Order::Attack { target, .. } | Order::Gather { node: target, .. } = e.order {
+            if let Some(t) = world.entities.get(&target) {
+                if (t.pos.x - e.pos.x).abs() > 0.2 {
+                    a.facing_left = t.pos.x < e.pos.x;
+                }
+            }
+        }
+        if a.moving {
+            a.walk += dt * 8.0;
+        }
+        a.last = e.pos;
+    }
 }
 
-fn draw_terrain(world: &World, cam: &Camera) {
-    let t = cam.tile_px();
-    let (x0, y0, x1, y1) = visible_tiles(world, cam);
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let tile = TilePos::new(x, y);
-            let s = cam.to_screen(WPos::new(x as f32, y as f32));
-            let c = match world.map.terrain(tile) {
-                Terrain::Water => WATER,
-                Terrain::Grass if (x * 7 + y * 13) % 5 == 0 => GRASS_B,
-                Terrain::Grass => GRASS_A,
-            };
-            draw_rectangle(s.x, s.y, t + 0.5, t + 0.5, c);
+fn draw_terrain(game: &Game) {
+    let map = &game.world.map;
+    let tl = game.cam.to_screen(WPos::new(0.0, 0.0));
+    let t = game.cam.tile_px();
+    draw_texture_ex(
+        &game.art.terrain,
+        tl.x,
+        tl.y,
+        WHITE,
+        DrawTextureParams {
+            dest_size: Some(vec2(map.width as f32 * t, map.height as f32 * t)),
+            ..Default::default()
+        },
+    );
+    // Gentle water shimmer.
+    let time = get_time() as f32;
+    let a = game.cam.to_world(vec2(0.0, TOP_BAR));
+    let b = game
+        .cam
+        .to_world(vec2(screen_width(), screen_height() - PANEL_H));
+    for y in (a.y.floor() as i32).max(0)..(b.y.ceil() as i32).min(map.height) {
+        for x in (a.x.floor() as i32).max(0)..(b.x.ceil() as i32).min(map.width) {
+            if map.terrain(TilePos::new(x, y)) != Terrain::Water {
+                continue;
+            }
+            let phase = (x * 13 + y * 7) as f32;
+            let k = ((time * 0.9 + phase).sin() * 0.5 + 0.5).powi(6);
+            if k > 0.05 {
+                let p = game.cam.to_screen(WPos::new(
+                    x as f32 + 0.3,
+                    y as f32 + 0.5 + (phase % 3.0) * 0.1,
+                ));
+                draw_line(
+                    p.x,
+                    p.y,
+                    p.x + t * 0.35,
+                    p.y,
+                    1.5,
+                    Color::new(0.85, 0.95, 1.0, 0.35 * k),
+                );
+            }
         }
     }
 }
@@ -132,7 +226,7 @@ fn on_screen(p: Vec2, margin: f32) -> bool {
     p.x > -margin
         && p.y > TOP_BAR - margin
         && p.x < screen_width() + margin
-        && p.y < screen_height() - PANEL_H + margin
+        && p.y < screen_height() - PANEL_H + margin * 2.0
 }
 
 fn draw_entities(game: &Game) {
@@ -140,282 +234,400 @@ fn draw_entities(game: &Game) {
     let t = cam.tile_px();
     let world = &game.world;
 
-    // Nodes and buildings first, then units on top.
-    for e in world.entities.values() {
-        let p = cam.to_screen(e.pos);
-        if !on_screen(p, t * 3.0) {
-            continue;
-        }
+    // Painter's algorithm: flat farms first, then everything by its base line.
+    let mut list: Vec<(f32, &Entity)> = world
+        .entities
+        .values()
+        .filter(|e| on_screen(cam.to_screen(e.pos), t * 3.0))
+        .map(|e| {
+            let key = match e.kind {
+                EntityKind::Building(BuildingKind::Farm) => -1.0,
+                EntityKind::Building(_) => (e.rect.y + e.rect.h) as f32 - 0.05,
+                EntityKind::Node(_) => e.pos.y + 0.3,
+                EntityKind::Unit(_) => e.pos.y + 0.3,
+            };
+            (key, e)
+        })
+        .collect();
+    list.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.id.cmp(&b.1.id)));
+
+    // Ground decorations (selection rings, shadows) under everything.
+    for (_, e) in &list {
+        let selected = game.selection.contains(&e.id);
         match e.kind {
-            EntityKind::Node(k) => draw_node(k, p, t),
-            EntityKind::Building(k) => draw_building(e, k, cam),
-            EntityKind::Unit(_) => {}
-        }
-    }
-    for e in world.entities.values() {
-        if let EntityKind::Unit(k) = e.kind {
-            let p = cam.to_screen(e.pos);
-            if on_screen(p, t) {
-                draw_unit(e, k, p, t, game.selection.contains(&e.id));
+            EntityKind::Unit(_) => {
+                let p = cam.to_screen(WPos::new(e.pos.x, e.pos.y + 0.12));
+                draw_ellipse(
+                    p.x,
+                    p.y,
+                    t * 0.24,
+                    t * 0.09,
+                    0.0,
+                    Color::new(0.0, 0.0, 0.0, 0.3),
+                );
+                if selected {
+                    draw_ellipse_lines(
+                        p.x,
+                        p.y,
+                        t * 0.3,
+                        t * 0.13,
+                        0.0,
+                        2.0,
+                        Color::new(0.4, 1.0, 0.4, 0.95),
+                    );
+                }
             }
+            EntityKind::Building(k) if k != BuildingKind::Farm => {
+                let r = e.rect;
+                let c = cam.to_screen(WPos::new(
+                    r.x as f32 + r.w as f32 * 0.58,
+                    (r.y + r.h) as f32 - 0.12,
+                ));
+                draw_ellipse(
+                    c.x,
+                    c.y,
+                    r.w as f32 * t * 0.6,
+                    r.h as f32 * t * 0.16,
+                    0.0,
+                    Color::new(0.0, 0.0, 0.0, 0.22),
+                );
+                if !e.is_complete() {
+                    let s = cam.to_screen(WPos::new(r.x as f32, r.y as f32));
+                    draw_rectangle(
+                        s.x,
+                        s.y,
+                        r.w as f32 * t,
+                        r.h as f32 * t,
+                        Color::new(0.45, 0.35, 0.2, 0.55),
+                    );
+                }
+            }
+            EntityKind::Node(_) => {
+                let p = cam.to_screen(WPos::new(e.pos.x + 0.08, e.pos.y + 0.32));
+                draw_ellipse(
+                    p.x,
+                    p.y,
+                    t * 0.42,
+                    t * 0.15,
+                    0.0,
+                    Color::new(0.0, 0.0, 0.0, 0.22),
+                );
+            }
+            _ => {}
+        }
+        if selected && e.unit_kind().is_none() {
+            let r = e.rect;
+            let c = cam.to_screen(r.center());
+            draw_ellipse_lines(
+                c.x,
+                c.y + r.h as f32 * t * 0.25,
+                r.w as f32 * t * 0.62,
+                r.h as f32 * t * 0.38,
+                0.0,
+                2.0,
+                Color::new(0.4, 1.0, 0.4, 0.95),
+            );
         }
     }
 
-    // Selection decorations for buildings and nodes.
-    for id in &game.selection {
-        let Some(e) = world.entities.get(id) else {
-            continue;
-        };
-        if e.unit_kind().is_some() {
-            continue;
+    for (_, e) in &list {
+        match e.kind {
+            EntityKind::Node(k) => draw_node(game, e, k),
+            EntityKind::Building(k) => draw_building(game, e, k),
+            EntityKind::Unit(k) => draw_unit(game, e, k),
         }
-        let r = e.rect;
-        let s = cam.to_screen(WPos::new(r.x as f32, r.y as f32));
-        draw_rectangle_lines(
-            s.x - 1.0,
-            s.y - 1.0,
-            r.w as f32 * t + 2.0,
-            r.h as f32 * t + 2.0,
-            2.0,
-            GREEN,
-        );
-        if e.building_kind().is_some() {
-            bar(
-                s.x,
-                s.y - 7.0,
-                r.w as f32 * t,
-                e.hp / e.max_hp,
-                hp_color(e.hp / e.max_hp),
-            );
-            if let Some(rally) = e.rally {
-                let rp = cam.to_screen(rally);
-                draw_line(
-                    cam.to_screen(e.pos).x,
-                    cam.to_screen(e.pos).y,
-                    rp.x,
-                    rp.y,
-                    1.0,
-                    with_alpha(YELLOW, 0.6),
-                );
-                draw_line(rp.x, rp.y, rp.x, rp.y - 14.0, 2.0, WHITE);
-                draw_triangle(
-                    vec2(rp.x, rp.y - 14.0),
-                    vec2(rp.x + 9.0, rp.y - 10.0),
-                    vec2(rp.x, rp.y - 6.0),
-                    YELLOW,
-                );
+    }
+
+    // Bars and rally flags on top of all sprites.
+    for (_, e) in &list {
+        let selected = game.selection.contains(&e.id);
+        match e.kind {
+            EntityKind::Unit(_) => {
+                if selected || e.hp < e.max_hp {
+                    let p = cam.to_screen(e.pos);
+                    bar(
+                        p.x - t * 0.25,
+                        p.y - t * 0.72,
+                        t * 0.5,
+                        e.hp / e.max_hp,
+                        hp_color(e.hp / e.max_hp),
+                    );
+                }
             }
+            EntityKind::Building(k) => {
+                let r = e.rect;
+                let s = cam.to_screen(WPos::new(r.x as f32, r.y as f32));
+                let w = r.w as f32 * t;
+                let top = s.y - game.art.buildings[&(k, e.owner.unwrap_or(0))].ay * t;
+                if !e.is_complete() {
+                    bar(
+                        s.x + w * 0.15,
+                        s.y + r.h as f32 * t - 10.0,
+                        w * 0.7,
+                        e.progress,
+                        Color::new(0.4, 0.75, 1.0, 1.0),
+                    );
+                } else if !e.queue.is_empty() {
+                    bar(
+                        s.x + w * 0.15,
+                        s.y + r.h as f32 * t - 10.0,
+                        w * 0.7,
+                        e.train_timer / e.queue[0].stats().train_time,
+                        ORANGE,
+                    );
+                }
+                if selected || (e.hp < e.max_hp && e.is_complete()) {
+                    bar(
+                        s.x + w * 0.1,
+                        top - 6.0,
+                        w * 0.8,
+                        e.hp / e.max_hp,
+                        hp_color(e.hp / e.max_hp),
+                    );
+                }
+                if selected {
+                    if let Some(rally) = e.rally {
+                        draw_rally(game, e.pos, rally);
+                    }
+                }
+            }
+            EntityKind::Node(_) => {}
         }
     }
 }
 
-fn draw_node(k: NodeKind, p: Vec2, t: f32) {
-    match k {
-        NodeKind::Tree => {
-            draw_circle(
-                p.x + t * 0.05,
-                p.y + t * 0.08,
-                t * 0.46,
-                Color::new(0.08, 0.22, 0.08, 1.0),
-            );
-            draw_circle(p.x, p.y, t * 0.42, Color::new(0.13, 0.36, 0.14, 1.0));
-            draw_circle(
-                p.x - t * 0.12,
-                p.y - t * 0.12,
-                t * 0.18,
-                Color::new(0.20, 0.46, 0.20, 1.0),
-            );
-        }
-        NodeKind::Berries => {
-            draw_circle(p.x, p.y, t * 0.38, Color::new(0.22, 0.45, 0.20, 1.0));
-            for (dx, dy) in [(-0.15, -0.1), (0.14, -0.05), (0.0, 0.15), (-0.05, 0.0)] {
-                draw_circle(
-                    p.x + dx * t,
-                    p.y + dy * t,
-                    t * 0.07,
-                    resource_color(ResourceKind::Food),
-                );
-            }
-        }
-        NodeKind::GoldMine | NodeKind::StoneMine => {
-            let c = resource_color(k.resource());
-            let s = t * 0.8;
-            draw_rectangle(p.x - s / 2.0, p.y - s / 2.0, s, s, darker(c, 0.6));
-            draw_rectangle(
-                p.x - s / 2.0 + 3.0,
-                p.y - s / 2.0 + 3.0,
-                s - 8.0,
-                s - 8.0,
-                c,
-            );
+fn draw_rally(game: &Game, from: WPos, rally: WPos) {
+    let a = game.cam.to_screen(from);
+    let rp = game.cam.to_screen(rally);
+    let steps = (a.distance(rp) / 10.0) as i32;
+    for i in 0..steps {
+        if i % 2 == 0 {
+            let p0 = a + (rp - a) * (i as f32 / steps as f32);
+            let p1 = a + (rp - a) * ((i + 1) as f32 / steps as f32);
+            draw_line(p0.x, p0.y, p1.x, p1.y, 1.5, with_alpha(WHITE, 0.6));
         }
     }
-}
-
-fn draw_building(e: &Entity, k: BuildingKind, cam: &Camera) {
-    let t = cam.tile_px();
-    let r = e.rect;
-    let s = cam.to_screen(WPos::new(r.x as f32, r.y as f32));
-    let (w, h) = (r.w as f32 * t, r.h as f32 * t);
-    let pc = player_color(e.owner);
-    let alpha = if e.is_complete() { 1.0 } else { 0.45 };
-    let pad = 2.0;
-
-    if k == BuildingKind::Farm {
-        let soil = Color::new(0.45, 0.33, 0.18, alpha);
-        draw_rectangle(s.x + pad, s.y + pad, w - 2.0 * pad, h - 2.0 * pad, soil);
-        if e.is_complete() {
-            let rows = 5;
-            let ripe = (e.amount / realms_sim::data::FARM_FOOD).clamp(0.0, 1.0);
-            for i in 0..rows {
-                let y = s.y + pad + (i as f32 + 0.5) * (h - 2.0 * pad) / rows as f32;
-                draw_line(
-                    s.x + 5.0,
-                    y,
-                    s.x + w - 5.0,
-                    y,
-                    2.0,
-                    Color::new(0.75, 0.70, 0.25, 0.4 + 0.6 * ripe),
-                );
-            }
-        }
-        draw_rectangle_lines(
-            s.x + pad,
-            s.y + pad,
-            w - 2.0 * pad,
-            h - 2.0 * pad,
-            2.0,
-            with_alpha(pc, alpha),
-        );
-    } else {
-        draw_rectangle(
-            s.x + pad + 3.0,
-            s.y + pad + 3.0,
-            w - 2.0 * pad,
-            h - 2.0 * pad,
-            Color::new(0.0, 0.0, 0.0, 0.3 * alpha),
-        );
-        draw_rectangle(
-            s.x + pad,
-            s.y + pad,
-            w - 2.0 * pad,
-            h - 2.0 * pad,
-            with_alpha(Color::new(0.62, 0.55, 0.45, 1.0), alpha),
-        );
-        draw_rectangle(
-            s.x + pad,
-            s.y + pad,
-            w - 2.0 * pad,
-            h * 0.28,
-            with_alpha(darker(pc, 0.85), alpha),
-        );
-        draw_rectangle_lines(
-            s.x + pad,
-            s.y + pad,
-            w - 2.0 * pad,
-            h - 2.0 * pad,
-            2.0,
-            with_alpha(darker(pc, 0.6), alpha),
-        );
-        if t >= 18.0 {
-            centered_text(
-                building_label(k),
-                s.x + w / 2.0,
-                s.y + h * 0.62,
-                (t * 0.6) as u16,
-                with_alpha(BLACK, alpha),
-            );
-        }
-    }
-    if !e.is_complete() {
-        bar(s.x + 4.0, s.y + h - 9.0, w - 8.0, e.progress, SKYBLUE);
-    } else if e.hp < e.max_hp {
-        bar(
-            s.x + 4.0,
-            s.y + 4.0,
-            w - 8.0,
-            e.hp / e.max_hp,
-            hp_color(e.hp / e.max_hp),
-        );
-    }
-    if !e.queue.is_empty() {
-        let unit = e.queue[0];
-        bar(
-            s.x + 4.0,
-            s.y + h - 9.0,
-            w - 8.0,
-            e.train_timer / unit.stats().train_time,
-            ORANGE,
-        );
-    }
-}
-
-fn draw_unit(e: &Entity, k: UnitKind, p: Vec2, t: f32, selected: bool) {
-    let pc = player_color(e.owner);
-    let r = t * if k == UnitKind::Worker { 0.24 } else { 0.30 };
-    draw_ellipse(
-        p.x,
-        p.y + r * 0.8,
-        r * 1.1,
-        r * 0.45,
-        0.0,
-        Color::new(0.0, 0.0, 0.0, 0.3),
+    draw_line(
+        rp.x,
+        rp.y,
+        rp.x,
+        rp.y - 18.0,
+        2.0,
+        Color::new(0.3, 0.2, 0.1, 1.0),
     );
-    if selected {
-        draw_circle_lines(p.x, p.y, r + 3.0, 1.5, GREEN);
+    let pc = player_color(Some(game.me));
+    draw_triangle(
+        vec2(rp.x + 1.0, rp.y - 18.0),
+        vec2(rp.x + 13.0, rp.y - 14.0),
+        vec2(rp.x + 1.0, rp.y - 9.0),
+        pc,
+    );
+}
+
+fn draw_node(game: &Game, e: &Entity, k: NodeKind) {
+    let sprite = game.art.node(k, e.id.0);
+    // Depleting nodes shrink a little.
+    let full = k.initial_amount();
+    let fade = if k == NodeKind::Tree {
+        1.0
+    } else {
+        0.75 + 0.25 * (e.amount / full).clamp(0.0, 1.0)
+    };
+    let tint = Color::new(fade, fade, fade, 1.0);
+    draw_sprite(
+        game,
+        sprite,
+        e.pos,
+        tint,
+        e.id.0.is_multiple_of(2) && k == NodeKind::Tree,
+    );
+}
+
+fn draw_building(game: &Game, e: &Entity, k: BuildingKind) {
+    let owner = e.owner.unwrap_or(0);
+    let sprite = &game.art.buildings[&(k, owner)];
+    let anchor = WPos::new(e.rect.x as f32, e.rect.y as f32);
+    if !e.is_complete() {
+        draw_sprite_partial(
+            game,
+            sprite,
+            anchor,
+            0.12 + 0.88 * e.progress,
+            Color::new(1.0, 0.95, 0.85, 0.92),
+        );
+        draw_scaffold(game, e);
+        return;
     }
-    draw_circle(p.x, p.y, r, darker(pc, 0.55));
-    draw_circle(p.x, p.y, r - 2.0, pc);
-    if t >= 20.0 {
-        centered_text(unit_letter(k), p.x, p.y, (r * 1.4) as u16, WHITE);
+    let tint = if k == BuildingKind::Farm {
+        let ripe = (e.amount / FARM_FOOD).clamp(0.0, 1.0);
+        Color::new(0.75 + 0.25 * ripe, 0.7 + 0.3 * ripe, 0.6 + 0.4 * ripe, 1.0)
+    } else {
+        WHITE
+    };
+    draw_sprite(game, sprite, anchor, tint, false);
+    if k == BuildingKind::Mill {
+        draw_sails(game, anchor, sprite.ay);
     }
+}
+
+fn draw_scaffold(game: &Game, e: &Entity) {
+    let t = game.cam.tile_px();
+    let r = e.rect;
+    let s = game.cam.to_screen(WPos::new(r.x as f32, r.y as f32));
+    let (w, h) = (r.w as f32 * t, r.h as f32 * t);
+    let wood = Color::new(0.55, 0.38, 0.2, 0.95);
+    let height = h * (0.3 + 0.5 * (1.0 - e.progress));
+    for i in 0..=r.w {
+        let x = s.x + w * i as f32 / r.w as f32;
+        draw_line(x, s.y + h, x, s.y + h - height, 2.5, wood);
+    }
+    for j in 1..3 {
+        let y = s.y + h - height * j as f32 / 3.0;
+        draw_line(s.x, y, s.x + w, y, 2.0, wood);
+    }
+}
+
+fn draw_sails(game: &Game, anchor: WPos, overhang: f32) {
+    let t = game.cam.tile_px();
+    let hub = game.cam.to_screen(WPos::new(
+        anchor.x + MILL_HUB.0,
+        anchor.y - overhang + MILL_HUB.1,
+    ));
+    let angle = get_time() as f32 * 0.7;
+    let cloth = Color::new(0.92, 0.88, 0.78, 0.95);
+    let frame = Color::new(0.35, 0.22, 0.12, 1.0);
+    for i in 0..4 {
+        let a = angle + i as f32 * std::f32::consts::FRAC_PI_2;
+        let dir = vec2(a.cos(), a.sin());
+        let normal = vec2(-dir.y, dir.x);
+        let (r0, r1, wd) = (0.15 * t, 0.85 * t, 0.17 * t);
+        let p0 = hub + dir * r0;
+        let p1 = hub + dir * r1;
+        draw_triangle(p0, p1, p1 + normal * wd, cloth);
+        draw_triangle(p0, p1 + normal * wd, p0 + normal * wd, cloth);
+        draw_line(hub.x, hub.y, p1.x, p1.y, 0.05 * t, frame);
+        draw_line(
+            p1.x,
+            p1.y,
+            p1.x + normal.x * wd,
+            p1.y + normal.y * wd,
+            0.03 * t,
+            frame,
+        );
+    }
+    draw_circle(hub.x, hub.y, 0.07 * t, frame);
+}
+
+fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
+    let owner = e.owner.unwrap_or(0);
+    let anim = game.anim.get(&e.id).copied().unwrap_or_default();
+    let frame = if anim.moving {
+        (anim.walk as i32 % 2) as u8
+    } else {
+        0
+    };
+    let sprite = &game.art.units[&(k, owner, frame)];
+    let bob = if anim.moving {
+        (anim.walk * std::f32::consts::PI).sin().abs() * 0.03
+    } else {
+        0.0
+    };
+    // Small lunge while attacking or chopping.
+    let working = matches!(
+        e.order,
+        Order::Attack { .. } | Order::Gather { .. } | Order::Build { .. }
+    ) && !anim.moving;
+    let lunge = if working && e.cooldown > 0.0 {
+        let s = k.stats();
+        let phase = e.cooldown / s.cooldown;
+        (phase * std::f32::consts::PI).sin() * 0.04
+    } else if working && e.unit_kind() == Some(UnitKind::Worker) {
+        ((get_time() as f32 * 6.0 + e.id.0 as f32).sin() * 0.5 + 0.5) * 0.03
+    } else {
+        0.0
+    };
+    let dir = if anim.facing_left { -1.0 } else { 1.0 };
+    let anchor = WPos::new(e.pos.x + lunge * dir, e.pos.y + 0.12 - bob);
+    draw_sprite(game, sprite, anchor, WHITE, anim.facing_left);
+
     if let Some((res, amount)) = e.carrying {
         if amount > 0.5 {
-            let s = 3.0 + 4.0 * amount / CARRY_CAPACITY;
-            draw_rectangle(p.x + r * 0.5, p.y - r * 1.1, s, s, resource_color(res));
+            let t = game.cam.tile_px();
+            let p = game
+                .cam
+                .to_screen(WPos::new(e.pos.x - 0.16 * dir, e.pos.y - 0.12 - bob));
+            let s = t * (0.07 + 0.08 * amount / CARRY_CAPACITY);
+            draw_circle(p.x, p.y, s + 1.0, Color::new(0.0, 0.0, 0.0, 0.5));
+            draw_circle(p.x, p.y, s, resource_color(res));
         }
-    }
-    if selected || e.hp < e.max_hp {
-        bar(
-            p.x - r,
-            p.y - r - 7.0,
-            r * 2.0,
-            e.hp / e.max_hp,
-            hp_color(e.hp / e.max_hp),
-        );
     }
 }
 
 fn draw_effects(game: &Game) {
     let cam = &game.cam;
+    let t = cam.tile_px();
     for fx in &game.world.effects {
         let a = cam.to_screen(fx.from);
         let b = cam.to_screen(fx.to);
+        let k = 1.0 - fx.ttl / 0.25;
         if fx.ranged {
-            let k = 1.0 - fx.ttl / 0.25;
-            let head = a + (b - a) * k;
+            let arc = |k: f32| {
+                let p = a + (b - a) * k;
+                p - vec2(
+                    0.0,
+                    (k * std::f32::consts::PI).sin() * 0.6 * t + 0.3 * t * (1.0 - k),
+                )
+            };
+            let head = arc(k);
+            let tail = arc((k - 0.08).max(0.0));
+            let d = (head - tail).normalize_or_zero();
+            let tail = head - d * 0.35 * t;
             draw_line(
-                a.x + (b.x - a.x) * (k - 0.2).max(0.0),
-                a.y + (b.y - a.y) * (k - 0.2).max(0.0),
+                tail.x,
+                tail.y,
                 head.x,
                 head.y,
-                2.0,
-                Color::new(0.95, 0.9, 0.7, 1.0),
+                1.6,
+                Color::new(0.45, 0.3, 0.15, 1.0),
             );
+            draw_line(
+                tail.x,
+                tail.y,
+                tail.x - d.x * 3.0 + d.y * 3.0,
+                tail.y - d.y * 3.0 - d.x * 3.0,
+                1.5,
+                WHITE,
+            );
+            draw_circle(head.x, head.y, 1.8, Color::new(0.85, 0.85, 0.9, 1.0));
         } else {
-            draw_circle_lines(
-                b.x,
-                b.y,
-                cam.tile_px() * 0.25,
-                2.0,
-                Color::new(1.0, 1.0, 1.0, fx.ttl * 4.0),
-            );
+            let alpha = fx.ttl * 4.0;
+            let p = b - vec2(0.0, 0.25 * t);
+            for i in 0..4 {
+                let ang = i as f32 * 1.57 + k * 2.0;
+                let r = (0.08 + 0.15 * k) * t;
+                draw_line(
+                    p.x,
+                    p.y,
+                    p.x + ang.cos() * r,
+                    p.y + ang.sin() * r,
+                    2.0,
+                    Color::new(1.0, 0.95, 0.7, alpha),
+                );
+            }
         }
     }
     for m in &game.markers {
         let p = cam.to_screen(m.pos);
-        let r = 4.0 + (0.6 - m.ttl) * 20.0;
-        draw_circle_lines(p.x, p.y, r, 2.0, with_alpha(m.color, m.ttl / 0.6));
+        let k = m.ttl / 0.6;
+        draw_ellipse_lines(
+            p.x,
+            p.y,
+            (1.2 - k) * 0.5 * t,
+            (1.2 - k) * 0.22 * t,
+            0.0,
+            2.0,
+            with_alpha(m.color, k),
+        );
     }
 }
 
@@ -426,8 +638,8 @@ fn draw_overlays(game: &Game) {
         if start.distance(m) >= 5.0 {
             let (x, y) = (start.x.min(m.x), start.y.min(m.y));
             let (w, h) = ((start.x - m.x).abs(), (start.y - m.y).abs());
-            draw_rectangle(x, y, w, h, Color::new(0.3, 1.0, 0.3, 0.12));
-            draw_rectangle_lines(x, y, w, h, 1.5, GREEN);
+            draw_rectangle(x, y, w, h, Color::new(0.4, 1.0, 0.4, 0.1));
+            draw_rectangle_lines(x, y, w, h, 1.5, Color::new(0.5, 1.0, 0.5, 0.9));
         }
     }
     if let Mode::Place(kind) = game.mode {
@@ -436,12 +648,24 @@ fn draw_overlays(game: &Game) {
         let size = kind.stats().size;
         let s = game.cam.to_screen(WPos::new(tile.x as f32, tile.y as f32));
         let c = if ok {
-            Color::new(0.3, 1.0, 0.3, 0.35)
+            Color::new(0.3, 1.0, 0.3, 0.28)
         } else {
-            Color::new(1.0, 0.2, 0.2, 0.4)
+            Color::new(1.0, 0.2, 0.2, 0.35)
         };
         draw_rectangle(s.x, s.y, size as f32 * t, size as f32 * t, c);
-        draw_rectangle_lines(s.x, s.y, size as f32 * t, size as f32 * t, 2.0, WHITE);
+        let sprite = &game.art.buildings[&(kind, game.me)];
+        let tint = if ok {
+            Color::new(0.85, 1.0, 0.85, 0.7)
+        } else {
+            Color::new(1.0, 0.6, 0.6, 0.6)
+        };
+        draw_sprite(
+            game,
+            sprite,
+            WPos::new(tile.x as f32, tile.y as f32),
+            tint,
+            false,
+        );
     }
     let hint = match game.mode {
         Mode::Place(k) => Some(format!(
@@ -453,19 +677,34 @@ fn draw_overlays(game: &Game) {
         Mode::Normal => None,
     };
     if let Some(h) = hint {
-        draw_text(&h, 10.0, screen_height() - PANEL_H - 10.0, 20.0, WHITE);
+        shadow_text(&h, 12.0, screen_height() - PANEL_H - 12.0, 20.0, WHITE);
     }
+}
+
+fn draw_icon(game: &Game, sprite: &Sprite, x: f32, y: f32, size: f32) {
+    let scale = size / sprite.w.max(sprite.h);
+    draw_texture_ex(
+        &game.art.atlas,
+        x + (size - sprite.w * scale) / 2.0,
+        y + (size - sprite.h * scale) / 2.0,
+        WHITE,
+        DrawTextureParams {
+            dest_size: Some(vec2(sprite.w * scale, sprite.h * scale)),
+            source: Some(sprite.src),
+            ..Default::default()
+        },
+    );
 }
 
 fn draw_top_bar(game: &Game) {
     draw_rectangle(0.0, 0.0, screen_width(), TOP_BAR, PANEL_BG);
+    draw_line(0.0, TOP_BAR, screen_width(), TOP_BAR, 2.0, PANEL_EDGE);
     let p = &game.world.players[game.me as usize];
     let mut x = 10.0;
     for r in ResourceKind::ALL {
-        draw_rectangle(x, 8.0, 12.0, 12.0, resource_color(r));
-        let txt = format!("{} {}", r.name(), p.stock.get(r));
-        draw_text(&txt, x + 18.0, 19.0, 20.0, WHITE);
-        x += 130.0;
+        draw_icon(game, &game.art.icons[&r], x, 3.0, 22.0);
+        shadow_text(&format!("{}", p.stock.get(r)), x + 27.0, 20.0, 22.0, WHITE);
+        x += 100.0;
     }
     let pop = format!(
         "Pop {}/{}",
@@ -473,7 +712,13 @@ fn draw_top_bar(game: &Game) {
         game.world.pop_cap(game.me)
     );
     let housed = game.world.pop_used(game.me) >= game.world.pop_cap(game.me);
-    draw_text(&pop, x, 19.0, 20.0, if housed { ORANGE } else { WHITE });
+    shadow_text(
+        &pop,
+        x + 10.0,
+        20.0,
+        22.0,
+        if housed { ORANGE } else { WHITE },
+    );
 
     let secs = game.world.elapsed_seconds() as u32;
     let mut right = format!("{:02}:{:02}  x{}", secs / 60, secs % 60, game.speed());
@@ -481,7 +726,7 @@ fn draw_top_bar(game: &Game) {
         right.push_str("  PAUSED");
     }
     let d = measure_text(&right, None, 20, 1.0);
-    draw_text(&right, screen_width() - d.width - 10.0, 19.0, 20.0, WHITE);
+    shadow_text(&right, screen_width() - d.width - 12.0, 19.0, 20.0, WHITE);
 }
 
 fn buttons_origin() -> Vec2 {
@@ -521,22 +766,42 @@ fn order_text(o: &Order) -> &'static str {
     }
 }
 
+fn portrait(game: &Game, e: &Entity) -> Option<Sprite> {
+    match e.kind {
+        EntityKind::Unit(k) => game.art.units.get(&(k, e.owner.unwrap_or(0), 0)).copied(),
+        EntityKind::Building(k) => game.art.buildings.get(&(k, e.owner.unwrap_or(0))).copied(),
+        EntityKind::Node(k) => Some(*game.art.node(k, e.id.0)),
+    }
+}
+
 fn draw_panel(game: &mut Game) {
     let top = screen_height() - PANEL_H;
     draw_rectangle(0.0, top, screen_width(), PANEL_H, PANEL_BG);
+    for i in 0..6 {
+        let y = top + 8.0 + i as f32 * 27.0;
+        draw_line(
+            0.0,
+            y,
+            screen_width(),
+            y,
+            1.0,
+            Color::new(0.0, 0.0, 0.0, 0.12),
+        );
+    }
+    draw_line(0.0, top, screen_width(), top, 3.0, PANEL_EDGE);
     draw_line(
         0.0,
-        top,
+        top + 3.0,
         screen_width(),
-        top,
-        2.0,
-        Color::new(0.45, 0.38, 0.25, 1.0),
+        top + 3.0,
+        1.0,
+        Color::new(0.0, 0.0, 0.0, 0.5),
     );
 
     // Selection info.
     let world = &game.world;
     let x = 12.0;
-    let mut y = top + 26.0;
+    let mut y = top + 28.0;
     let sel: Vec<&Entity> = game
         .selection
         .iter()
@@ -544,8 +809,8 @@ fn draw_panel(game: &mut Game) {
         .collect();
     match sel.as_slice() {
         [] => {
-            draw_text("Nothing selected", x, y, 22.0, GRAY);
-            y += 24.0;
+            shadow_text("Nothing selected", x, y, 22.0, LIGHTGRAY);
+            y += 26.0;
             draw_text(
                 "Drag to select units, right click to command.",
                 x,
@@ -567,83 +832,71 @@ fn draw_panel(game: &mut Game) {
                 EntityKind::Building(k) => (k.stats().name, e.owner),
                 EntityKind::Node(k) => (k.name(), None),
             };
-            draw_text(name, x, y, 24.0, WHITE);
+            draw_rectangle(x, top + 14.0, 64.0, 64.0, Color::new(0.0, 0.0, 0.0, 0.3));
+            draw_rectangle_lines(x, top + 14.0, 64.0, 64.0, 1.5, PANEL_EDGE);
+            if let Some(s) = portrait(game, e) {
+                draw_icon(game, &s, x + 4.0, top + 18.0, 56.0);
+            }
+            let tx = x + 76.0;
+            shadow_text(name, tx, y, 24.0, WHITE);
             if let Some(o) = owner {
                 draw_text(
                     &world.players[o as usize].name,
-                    x + 190.0,
+                    tx + 150.0,
                     y,
                     18.0,
                     player_color(Some(o)),
                 );
             }
-            y += 22.0;
+            y += 24.0;
             if e.node_kind().is_some() {
-                draw_text(format!("Remaining: {:.0}", e.amount), x, y, 20.0, WHITE);
+                draw_text(format!("Remaining: {:.0}", e.amount), tx, y, 20.0, WHITE);
             } else {
                 draw_text(
                     format!("HP {:.0}/{:.0}", e.hp.max(0.0), e.max_hp),
-                    x,
+                    tx,
                     y,
-                    20.0,
+                    18.0,
                     WHITE,
                 );
                 bar(
-                    x + 120.0,
+                    tx + 100.0,
                     y - 9.0,
-                    150.0,
+                    120.0,
                     e.hp / e.max_hp,
                     hp_color(e.hp / e.max_hp),
                 );
-                y += 22.0;
-                if let Some(k) = e.unit_kind() {
+                y += 34.0;
+                let info = if let Some(k) = e.unit_kind() {
                     let st = k.stats();
-                    draw_text(
-                        format!(
-                            "Attack {:.0}  Range {}  {}",
-                            st.attack,
-                            st.range,
-                            order_text(&e.order)
-                        ),
-                        x,
-                        y,
-                        18.0,
-                        LIGHTGRAY,
+                    let mut s = format!(
+                        "Attack {:.0}  Range {}  ·  {}",
+                        st.attack,
+                        st.range,
+                        order_text(&e.order)
                     );
                     if let Some((r, a)) = e.carrying {
-                        y += 20.0;
-                        draw_text(
-                            format!("Carrying {:.0} {}", a, r.name()),
-                            x,
-                            y,
-                            18.0,
-                            LIGHTGRAY,
-                        );
+                        s.push_str(&format!("\nCarrying {:.0} {}", a, r.name()));
                     }
+                    s
                 } else if !e.is_complete() {
-                    draw_text(
-                        format!("Under construction {:.0}%", e.progress * 100.0),
-                        x,
-                        y,
-                        18.0,
-                        LIGHTGRAY,
-                    );
+                    format!("Under construction {:.0}%", e.progress * 100.0)
                 } else if e.building_kind() == Some(BuildingKind::Farm) {
-                    draw_text(format!("Food left {:.0}", e.amount), x, y, 18.0, LIGHTGRAY);
+                    format!("Food left {:.0}", e.amount)
                 } else if !e.queue.is_empty() {
                     let names: Vec<&str> = e.queue.iter().map(|u| u.stats().name).collect();
-                    draw_text(
-                        format!("Training: {}", names.join(", ")),
-                        x,
-                        y,
-                        18.0,
-                        LIGHTGRAY,
-                    );
-                    y += 12.0;
+                    format!("Training: {}", names.join(", "))
+                } else {
+                    String::new()
+                };
+                for (i, line) in info.lines().enumerate() {
+                    draw_text(line, x, y + i as f32 * 20.0, 18.0, LIGHTGRAY);
+                }
+                if e.is_complete() && !e.queue.is_empty() {
                     bar(
                         x,
-                        y,
-                        270.0,
+                        y + 10.0,
+                        290.0,
                         e.train_timer / e.queue[0].stats().train_time,
                         ORANGE,
                     );
@@ -651,13 +904,16 @@ fn draw_panel(game: &mut Game) {
             }
         }
         many => {
-            draw_text(format!("{} units", many.len()), x, y, 24.0, WHITE);
-            y += 24.0;
+            shadow_text(&format!("{} units", many.len()), x, y, 24.0, WHITE);
+            let mut ix = x;
+            let iy = y + 12.0;
             for k in [UnitKind::Worker, UnitKind::Soldier, UnitKind::Archer] {
                 let n = many.iter().filter(|e| e.unit_kind() == Some(k)).count();
                 if n > 0 {
-                    draw_text(format!("{} x {}", n, k.stats().name), x, y, 18.0, LIGHTGRAY);
-                    y += 20.0;
+                    let s = game.art.units[&(k, game.me, 0)];
+                    draw_icon(game, &s, ix, iy, 48.0);
+                    shadow_text(&format!("x{n}"), ix + 34.0, iy + 48.0, 20.0, WHITE);
+                    ix += 80.0;
                 }
             }
         }
@@ -673,27 +929,67 @@ fn draw_panel(game: &mut Game) {
             Action::Train(u) => stock.covers(&u.stats().cost),
             _ => true,
         };
-        let bg = if r.contains(mouse) {
-            darker(BUTTON_BG, 1.4)
+        let hover = r.contains(mouse);
+        draw_rectangle(
+            r.x,
+            r.y,
+            r.w,
+            r.h,
+            if hover {
+                darker(BUTTON_BG, 1.45)
+            } else {
+                BUTTON_BG
+            },
+        );
+        draw_rectangle(r.x, r.y, r.w, 2.0, with_alpha(WHITE, 0.08));
+        draw_rectangle_lines(
+            r.x,
+            r.y,
+            r.w,
+            r.h,
+            1.5,
+            if hover { WHITE } else { PANEL_EDGE },
+        );
+        let icon = b.icon.and_then(|ic| match ic {
+            Icon::Building(k) => game.art.buildings.get(&(k, game.me)).copied(),
+            Icon::Unit(k) => game.art.units.get(&(k, game.me, 0)).copied(),
+        });
+        let text_x = if let Some(s) = icon {
+            draw_icon(game, &s, r.x + 3.0, r.y + 4.0, 40.0);
+            r.x + 46.0
         } else {
-            BUTTON_BG
+            r.x + 8.0
         };
-        draw_rectangle(r.x, r.y, r.w, r.h, bg);
-        draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.0, Color::new(0.5, 0.42, 0.3, 1.0));
         let c = if affordable {
             WHITE
         } else {
-            Color::new(0.8, 0.45, 0.4, 1.0)
+            Color::new(0.85, 0.45, 0.4, 1.0)
         };
-        draw_text(b.key_name, r.x + 5.0, r.y + 15.0, 16.0, YELLOW);
-        draw_text(b.label, r.x + 18.0, r.y + 18.0, 17.0, c);
-        draw_text(&b.detail, r.x + 6.0, r.y + 38.0, 16.0, LIGHTGRAY);
+        draw_text(b.label, text_x, r.y + 19.0, 16.0, c);
+        draw_text(&b.detail, text_x, r.y + 38.0, 15.0, LIGHTGRAY);
+        draw_rectangle(
+            r.x + r.w - 17.0,
+            r.y + 3.0,
+            14.0,
+            15.0,
+            Color::new(0.0, 0.0, 0.0, 0.4),
+        );
+        draw_text(b.key_name, r.x + r.w - 14.0, r.y + 15.0, 15.0, YELLOW);
     }
 
     game.minimap.draw(&game.world, &game.cam);
 
     if let Some((msg, _)) = &game.message {
-        centered_text(msg, screen_width() / 2.0, top - 40.0, 26, ORANGE);
+        let d = measure_text(msg, None, 26, 1.0);
+        let (cx, cy) = (screen_width() / 2.0, top - 44.0);
+        draw_rectangle(
+            cx - d.width / 2.0 - 12.0,
+            cy - 20.0,
+            d.width + 24.0,
+            32.0,
+            Color::new(0.0, 0.0, 0.0, 0.55),
+        );
+        centered_text(msg, cx, cy - 4.0, 26, ORANGE);
     }
 }
 
@@ -711,13 +1007,13 @@ fn draw_banner(game: &Game) {
         text,
         screen_width() / 2.0,
         screen_height() / 2.0 - 20.0,
-        64,
-        WHITE,
+        72,
+        Color::new(1.0, 0.85, 0.4, 1.0),
     );
     centered_text(
         "Press Enter for a new map",
         screen_width() / 2.0,
-        screen_height() / 2.0 + 30.0,
+        screen_height() / 2.0 + 34.0,
         24,
         LIGHTGRAY,
     );
@@ -764,15 +1060,15 @@ impl Minimap {
         for y in 0..world.map.height {
             for x in 0..world.map.width {
                 let c = match world.map.terrain(TilePos::new(x, y)) {
-                    Terrain::Water => WATER,
-                    Terrain::Grass => GRASS_A,
+                    Terrain::Water => Color::new(0.2, 0.4, 0.65, 1.0),
+                    Terrain::Grass => Color::new(0.33, 0.5, 0.24, 1.0),
                 };
                 self.image.set_pixel(x as u32, y as u32, c);
             }
         }
         for e in world.entities.values() {
             let c = match e.kind {
-                EntityKind::Node(NodeKind::Tree) => Color::new(0.10, 0.28, 0.10, 1.0),
+                EntityKind::Node(NodeKind::Tree) => Color::new(0.12, 0.3, 0.12, 1.0),
                 EntityKind::Node(k) => resource_color(k.resource()),
                 _ => player_color(e.owner),
             };
@@ -791,13 +1087,7 @@ impl Minimap {
         }
         self.frame = self.frame.wrapping_add(1);
         let r = Self::rect();
-        draw_rectangle(
-            r.x - 2.0,
-            r.y - 2.0,
-            r.w + 4.0,
-            r.h + 4.0,
-            Color::new(0.45, 0.38, 0.25, 1.0),
-        );
+        draw_rectangle(r.x - 3.0, r.y - 3.0, r.w + 6.0, r.h + 6.0, PANEL_EDGE);
         draw_texture_ex(
             &self.texture,
             r.x,
@@ -808,7 +1098,6 @@ impl Minimap {
                 ..Default::default()
             },
         );
-        // Camera frustum.
         let a = cam.to_world(vec2(0.0, TOP_BAR));
         let b = cam.to_world(vec2(screen_width(), screen_height() - PANEL_H));
         let sx = r.w / world.map.width as f32;
@@ -820,3 +1109,6 @@ impl Minimap {
         draw_rectangle_lines(x0, y0, (x1 - x0).max(1.0), (y1 - y0).max(1.0), 1.0, WHITE);
     }
 }
+
+/// Keeps `EntityId` in the public signature used by main.rs.
+pub type AnimMap = std::collections::HashMap<EntityId, UnitAnim>;

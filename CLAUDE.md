@@ -30,6 +30,9 @@ crates/sim/      realms-sim: headless, deterministic game logic, zero dependenci
   examples/headless.rs   AI-vs-AI match with per-minute economy report
   tests/ai_match.rs      integration tests (AI matches, determinism)
 crates/client/   realms-client: macroquad window, camera, input, rendering, HUD
+  src/art.rs       procedural sprites (CPU painter, supersampled) packed in one
+                   atlas; terrain baked to a texture. All art is made in code.
+  src/render.rs    depth-sorted drawing, unit animation, HUD, minimap
 ```
 
 ## Architectural rules
@@ -47,6 +50,9 @@ crates/client/   realms-client: macroquad window, camera, input, rendering, HUD
   (see the population-cap handling in `update_building`).
 - Balance numbers belong in `data.rs`, not scattered through logic.
 - The client is a thin layer: selection, camera, UI state and drawing only.
+- Art is generated in `art.rs`; new entity kinds need a painter there. Keep
+  everything in one atlas (single texture) so drawing stays batched. Sprites
+  anchor on the entity (buildings: footprint top-left, with an overhang above).
 
 ## Commands
 
@@ -66,6 +72,6 @@ the tests; keep all three green.
 - Add a unit test in the relevant module for new sim rules; use the headless
   example to check that AI economies still develop after balance changes.
 - The client can be smoke-tested in this container with Xvfb
-  (`Xvfb :99 &` then `DISPLAY=:99 cargo run -p realms-client -- 42 --spectate`)
+  (`Xvfb :99 &` then `DISPLAY=:99 cargo run --release -p realms-client -- 42 --spectate --zoom 2`)
   and screenshots via `import -window root`.
 - The user writes in Italian; code, comments and docs are in English.

@@ -17,10 +17,10 @@ Everything is original: name, units, buildings, art and audio.
 |---|---|
 | 2026-12-14 | Rust workspace split into `realms-sim` (pure logic) and `realms-client` (macroquad). |
 | 2026-12-14 | Simulation is fixed-step (20 Hz), deterministic and command-driven, to enable replays and lockstep multiplayer later. |
-| 2026-12-14 | Placeholder geometric art only for now; real sprites come later. |
 | 2026-12-14 | Start with a simplified 1v1 skirmish vs AI on a procedural 96×96 map. |
 | 2026-12-14 | Farms added as renewable (but depletable, 300 food) food source: without them economies stalled once berries ran out. |
 | 2026-12-15 | Decisions and conventions are kept in the repo (`CLAUDE.md`, this file) so they survive across sessions. |
+| 2026-12-15 | Graphics: top-down 3/4 view with procedural sprites painted in code at startup (`client/src/art.rs`): supersampled, lit, packed in one atlas; terrain baked to a texture with shorelines. No external assets for now; real hand-made sprites can replace atlas entries later. |
 
 > Decisions from the earlier planning chat (outside this repository) have not
 > been captured yet. Add them here when available and reconcile the code.
@@ -80,12 +80,12 @@ growing by 2.
 3. Tech tiers ("eras") and upgrades at a research building
 4. More units (cavalry, siege) with armor and attack bonuses
 5. Walls, towers, garrisoning (gives stone a purpose)
-6. Sprites, animation, sound
+6. Richer animation (attack poses, death), particles, sound
 7. Save/load and replays (sim is already deterministic)
 8. Lockstep multiplayer
 
 ## Open questions
 
 - Which features from the earlier planning chat take priority?
-- Target art style (pixel art, low-poly isometric, …)?
-- Isometric view or stay top-down?
+- Keep procedural art or move to hand-made/commissioned sprites later?
+- Isometric view or stay top-down 3/4?

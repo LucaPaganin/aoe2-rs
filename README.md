@@ -2,12 +2,14 @@
 
 A small real-time strategy game written in Rust, in the spirit of classic
 historical RTS games: gather resources, grow an economy, raise an army and
-destroy your rival. All code, data and (placeholder) art are original.
+destroy your rival. All code, data and art are original: every sprite is
+painted procedurally in code at startup, so there are no external assets.
 
 This is the **simplified first version**: one 1v1 skirmish against an AI on a
 procedurally generated map.
 
 ![screenshot](docs/screenshot.png)
+![overview](docs/screenshot-overview.png)
 
 ## Running
 
@@ -15,6 +17,7 @@ procedurally generated map.
 cargo run --release -p realms-client            # random map
 cargo run --release -p realms-client -- 42      # fixed seed
 cargo run --release -p realms-client -- 42 --spectate --speed 3   # watch AI vs AI
+cargo run --release -p realms-client -- 42 --zoom 2               # start zoomed in
 ```
 
 Headless AI-vs-AI match with a per-minute economy report:
@@ -65,6 +68,8 @@ crates/
     world.rs    entities, orders, commands, fixed 20 Hz tick
     ai.rs       scripted opponent, issues ordinary Commands
   client/   realms-client: macroquad window, camera, input, rendering, HUD
+    art.rs      procedural sprite painter + atlas + baked terrain
+    render.rs   depth-sorted drawing, animation, HUD, minimap
 ```
 
 The simulation is only changed through `World::issue(player, Command)` and
@@ -81,6 +86,6 @@ Ideas for the next steps, roughly in order:
 3. Ages (tech progression) and upgrades at a Blacksmith-style building
 4. More units (cavalry, siege) with attack bonuses and armor
 5. Walls, towers and garrisoning
-6. Real sprites, animation and sound
+6. Richer animation, particles and sound
 7. Save/load and replays (the sim is already deterministic)
 8. Lockstep multiplayer
