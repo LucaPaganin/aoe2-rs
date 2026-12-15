@@ -12,7 +12,7 @@ use realms_sim::data::BuildingKind;
 use realms_sim::mapgen;
 use realms_sim::math::{TilePos, Vec2 as WPos};
 use realms_sim::world::{Command, CommandError, Order, PlayerId, World, DT};
-use realms_sim::{EntityId, UnitKind};
+use realms_sim::{EntityId, Research, UnitKind};
 
 pub const TILE: f32 = 32.0;
 pub const TOP_BAR: f32 = 28.0;
@@ -76,6 +76,8 @@ pub enum Action {
     AttackMove,
     Stop,
     Rally,
+    Research(Research),
+    CancelResearch,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -91,6 +93,10 @@ pub struct Button {
     pub key: KeyCode,
     pub key_name: &'static str,
     pub action: Action,
+    /// Why the button cannot be used right now (age, prerequisite, busy).
+    pub lock: Option<&'static str>,
+    /// Longer explanation shown while hovering.
+    pub hint: String,
 }
 
 pub struct Marker {
@@ -179,6 +185,9 @@ impl Game {
                     CommandError::QueueFull => "Queue is full",
                     CommandError::InvalidTarget => "Invalid target",
                     CommandError::NoValidUnits => "No suitable units selected",
+                    CommandError::RequirementsNotMet => "Requirements not met",
+                    CommandError::AlreadyResearched => "Already researched",
+                    CommandError::Busy => "Already researching",
                 });
                 false
             }
@@ -248,9 +257,12 @@ impl Game {
         if let Some(b) = self.selected_building() {
             let e = &self.world.entities[&b];
             if e.is_complete() {
-                let stats = e.building_kind().unwrap().stats();
+                let kind = e.building_kind().unwrap();
+                let stats = kind.stats();
+                let player = &self.world.players[self.me as usize];
                 let keys = [(KeyCode::Q, "Q"), (KeyCode::W, "W"), (KeyCode::E, "E")];
                 for (&unit, &(key, key_name)) in stats.trains.iter().zip(keys.iter()) {
+                    let locked = player.age < unit.age();
                     out.push(Button {
                         icon: Some(Icon::Unit(unit)),
                         label: unit.stats().name,
@@ -258,6 +270,49 @@ impl Game {
                         key,
                         key_name,
                         action: Action::Train(unit),
+                        lock: locked.then(|| unit.age().name()),
+                        hint: if locked {
+                            format!("Requires the {}", unit.age().name())
+                        } else {
+                            unit_hint(unit)
+                        },
+                    });
+                }
+                // Research: the next age (Town Hall) and the technologies of
+                // this building that are not yet owned.
+                let mut options: Vec<Research> = Vec::new();
+                if kind == BuildingKind::TownHall {
+                    if let Some(next) = player.age.next() {
+                        options.push(Research::Age(next));
+                    }
+                }
+                options.extend(
+                    realms_sim::Tech::ALL
+                        .iter()
+                        .filter(|t| t.info().building == kind && !player.techs.contains(t))
+                        .map(|&t| Research::Tech(t)),
+                );
+                let research_keys = [
+                    (KeyCode::T, "T"),
+                    (KeyCode::Y, "Y"),
+                    (KeyCode::U, "U"),
+                    (KeyCode::I, "I"),
+                    (KeyCode::O, "O"),
+                    (KeyCode::P, "P"),
+                    (KeyCode::G, "G"),
+                    (KeyCode::J, "J"),
+                ];
+                for (&r, &(key, key_name)) in options.iter().zip(research_keys.iter()) {
+                    let (lock, hint) = self.research_lock(r, e.research.is_some());
+                    out.push(Button {
+                        icon: None,
+                        label: r.name(),
+                        detail: r.cost().label(),
+                        key,
+                        key_name,
+                        action: Action::Research(r),
+                        lock,
+                        hint,
                     });
                 }
                 if !stats.trains.is_empty() {
@@ -268,6 +323,8 @@ impl Game {
                         key: KeyCode::R,
                         key_name: "R",
                         action: Action::Rally,
+                        lock: None,
+                        hint: String::new(),
                     });
                 }
                 if !e.queue.is_empty() {
@@ -278,13 +335,27 @@ impl Game {
                         key: KeyCode::X,
                         key_name: "X",
                         action: Action::CancelTrain,
+                        lock: None,
+                        hint: String::new(),
+                    });
+                }
+                if e.research.is_some() {
+                    out.push(Button {
+                        icon: None,
+                        label: "Cancel",
+                        detail: "research".into(),
+                        key: KeyCode::C,
+                        key_name: "C",
+                        action: Action::CancelResearch,
+                        lock: None,
+                        hint: String::new(),
                     });
                 }
             }
             return out;
         }
         if !self.selected_units(true).is_empty() {
-            let keys: [(BuildingKind, KeyCode, &str); 7] = [
+            let keys: [(BuildingKind, KeyCode, &str); 10] = [
                 (BuildingKind::House, KeyCode::H, "H"),
                 (BuildingKind::Farm, KeyCode::F, "F"),
                 (BuildingKind::Mill, KeyCode::M, "M"),
@@ -292,8 +363,13 @@ impl Game {
                 (BuildingKind::MiningCamp, KeyCode::N, "N"),
                 (BuildingKind::Barracks, KeyCode::B, "B"),
                 (BuildingKind::TownHall, KeyCode::T, "T"),
+                (BuildingKind::Smithy, KeyCode::K, "K"),
+                (BuildingKind::Stable, KeyCode::D, "D"),
+                (BuildingKind::SiegeWorkshop, KeyCode::V, "V"),
             ];
+            let age = self.world.players[self.me as usize].age;
             for (kind, key, key_name) in keys {
+                let locked = age < kind.age();
                 out.push(Button {
                     icon: Some(Icon::Building(kind)),
                     label: kind.stats().name,
@@ -301,6 +377,12 @@ impl Game {
                     key,
                     key_name,
                     action: Action::Build(kind),
+                    lock: locked.then(|| kind.age().name()),
+                    hint: if locked {
+                        format!("Requires the {}", kind.age().name())
+                    } else {
+                        String::new()
+                    },
                 });
             }
         }
@@ -312,6 +394,8 @@ impl Game {
                 key: KeyCode::A,
                 key_name: "A",
                 action: Action::AttackMove,
+                lock: None,
+                hint: String::new(),
             });
             out.push(Button {
                 icon: None,
@@ -320,9 +404,41 @@ impl Game {
                 key: KeyCode::S,
                 key_name: "S",
                 action: Action::Stop,
+                lock: None,
+                hint: String::new(),
             });
         }
         out
+    }
+
+    /// Lock reason and hover text for a research option.
+    fn research_lock(&self, r: Research, building_busy: bool) -> (Option<&'static str>, String) {
+        let p = &self.world.players[self.me as usize];
+        match r {
+            Research::Age(a) => {
+                let hint = format!("Advance to the {}. {}", a.name(), a.requirement());
+                if !self.world.can_advance(self.me, a) {
+                    (Some("Locked"), hint)
+                } else if building_busy {
+                    (Some("Busy"), hint)
+                } else {
+                    (None, hint)
+                }
+            }
+            Research::Tech(t) => {
+                let info = t.info();
+                let hint = format!("{} ({:.0}s)", info.description, info.time);
+                if p.age < info.age {
+                    (Some(info.age.name()), hint)
+                } else if info.requires.is_some_and(|q| !p.techs.contains(&q)) {
+                    (Some("Needs prior"), hint)
+                } else if building_busy {
+                    (Some("Busy"), hint)
+                } else {
+                    (None, hint)
+                }
+            }
+        }
     }
 
     fn run_action(&mut self, action: Action) {
@@ -342,6 +458,16 @@ impl Game {
             Action::CancelTrain => {
                 if let Some(building) = self.selected_building() {
                     self.issue(Command::CancelTrain { building });
+                }
+            }
+            Action::Research(research) => {
+                if let Some(building) = self.selected_building() {
+                    self.issue(Command::Research { building, research });
+                }
+            }
+            Action::CancelResearch => {
+                if let Some(building) = self.selected_building() {
+                    self.issue(Command::CancelResearch { building });
                 }
             }
         }
@@ -729,4 +855,21 @@ async fn main() {
         render::draw(&mut game);
         next_frame().await;
     }
+}
+
+/// One-line stats shown while hovering a training button.
+fn unit_hint(kind: UnitKind) -> String {
+    let st = kind.stats();
+    let mut s = format!(
+        "{}: HP {:.0}, attack {:.0}, armor {:.0}/{:.0}",
+        st.class.name(),
+        st.hp,
+        st.attack,
+        st.armor_melee,
+        st.armor_pierce
+    );
+    for (class, extra) in st.bonus {
+        s.push_str(&format!(", +{extra:.0} vs {}", class.name()));
+    }
+    s
 }

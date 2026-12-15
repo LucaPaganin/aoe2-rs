@@ -390,14 +390,25 @@ fn draw_entities(game: &Game) {
                         e.progress,
                         Color::new(0.4, 0.75, 1.0, 1.0),
                     );
-                } else if !e.queue.is_empty() {
-                    bar(
-                        s.x + w * 0.15,
-                        s.y + r.h as f32 * t - 10.0,
-                        w * 0.7,
-                        e.train_timer / e.queue[0].stats().train_time,
-                        ORANGE,
-                    );
+                } else {
+                    if !e.queue.is_empty() {
+                        bar(
+                            s.x + w * 0.15,
+                            s.y + r.h as f32 * t - 10.0,
+                            w * 0.7,
+                            e.train_timer / e.queue[0].stats().train_time,
+                            ORANGE,
+                        );
+                    }
+                    if let Some((res, done)) = e.research {
+                        bar(
+                            s.x + w * 0.15,
+                            s.y + r.h as f32 * t - 17.0,
+                            w * 0.7,
+                            done / res.time(),
+                            Color::new(0.75, 0.55, 1.0, 1.0),
+                        );
+                    }
                 }
                 if selected || (e.hp < e.max_hp && e.is_complete()) {
                     bar(
@@ -750,6 +761,14 @@ fn draw_top_bar(game: &Game) {
         if housed { ORANGE } else { WHITE },
     );
 
+    shadow_text(
+        p.age.name(),
+        x + 110.0,
+        20.0,
+        22.0,
+        Color::new(1.0, 0.85, 0.4, 1.0),
+    );
+
     let secs = game.world.elapsed_seconds() as u32;
     let mut right = format!("{:02}:{:02}  x{}", secs / 60, secs % 60, game.speed());
     if game.paused {
@@ -900,11 +919,14 @@ fn draw_panel(game: &mut Game) {
                 );
                 y += 34.0;
                 let info = if let Some(k) = e.unit_kind() {
-                    let st = k.stats();
+                    let o = e.owner.unwrap_or(0);
+                    let (am, ap) = world.unit_armor(o, k);
                     let mut s = format!(
-                        "Attack {:.0}  Range {}  ·  {}",
-                        st.attack,
-                        st.range,
+                        "Attack {:.0}  Range {}  Armor {:.0}/{:.0}  ·  {}",
+                        world.unit_attack(o, k),
+                        world.unit_range(o, k),
+                        am,
+                        ap,
                         order_text(&e.order)
                     );
                     if let Some((r, a)) = e.carrying {
@@ -915,6 +937,13 @@ fn draw_panel(game: &mut Game) {
                     format!("Under construction {:.0}%", e.progress * 100.0)
                 } else if e.building_kind() == Some(BuildingKind::Farm) {
                     format!("Food left {:.0}", e.amount)
+                } else if let Some((res, _)) = e.research {
+                    let mut s = format!("Researching: {}", res.name());
+                    if !e.queue.is_empty() {
+                        let names: Vec<&str> = e.queue.iter().map(|u| u.stats().name).collect();
+                        s.push_str(&format!("\nTraining: {}", names.join(", ")));
+                    }
+                    s
                 } else if !e.queue.is_empty() {
                     let names: Vec<&str> = e.queue.iter().map(|u| u.stats().name).collect();
                     format!("Training: {}", names.join(", "))
@@ -927,10 +956,19 @@ fn draw_panel(game: &mut Game) {
                 if e.is_complete() && !e.queue.is_empty() {
                     bar(
                         x,
-                        y + 10.0,
+                        y + 50.0,
                         290.0,
                         e.train_timer / e.queue[0].stats().train_time,
                         ORANGE,
+                    );
+                }
+                if let Some((res, done)) = e.research.filter(|_| e.is_complete()) {
+                    bar(
+                        x,
+                        y + 38.0,
+                        290.0,
+                        done / res.time(),
+                        Color::new(0.75, 0.55, 1.0, 1.0),
                     );
                 }
             }
@@ -939,7 +977,7 @@ fn draw_panel(game: &mut Game) {
             shadow_text(&format!("{} units", many.len()), x, y, 24.0, WHITE);
             let mut ix = x;
             let iy = y + 12.0;
-            for k in [UnitKind::Worker, UnitKind::Soldier, UnitKind::Archer] {
+            for k in UnitKind::ALL {
                 let n = many.iter().filter(|e| e.unit_kind() == Some(k)).count();
                 if n > 0 {
                     let s = game.art.units[&(k, game.me, 0)];
@@ -959,8 +997,9 @@ fn draw_panel(game: &mut Game) {
         let affordable = match b.action {
             Action::Build(k) => stock.covers(&k.stats().cost),
             Action::Train(u) => stock.covers(&u.stats().cost),
+            Action::Research(res) => stock.covers(&res.cost()),
             _ => true,
-        };
+        } && b.lock.is_none();
         let hover = r.contains(mouse);
         draw_rectangle(
             r.x,
@@ -998,7 +1037,11 @@ fn draw_panel(game: &mut Game) {
             Color::new(0.85, 0.45, 0.4, 1.0)
         };
         draw_text(b.label, text_x, r.y + 19.0, 16.0, c);
-        draw_text(&b.detail, text_x, r.y + 38.0, 15.0, LIGHTGRAY);
+        let detail = b
+            .lock
+            .map(str::to_string)
+            .unwrap_or_else(|| b.detail.clone());
+        draw_text(&detail, text_x, r.y + 38.0, 15.0, LIGHTGRAY);
         draw_rectangle(
             r.x + r.w - 17.0,
             r.y + 3.0,
@@ -1007,6 +1050,27 @@ fn draw_panel(game: &mut Game) {
             Color::new(0.0, 0.0, 0.0, 0.4),
         );
         draw_text(b.key_name, r.x + r.w - 14.0, r.y + 15.0, 15.0, YELLOW);
+    }
+
+    if let Some(b) = game
+        .buttons()
+        .iter()
+        .enumerate()
+        .find(|(i, _)| button_rect(*i).contains(mouse))
+        .map(|(_, b)| b)
+    {
+        if !b.hint.is_empty() {
+            let d = measure_text(&b.hint, None, 18, 1.0);
+            let (x, y) = (buttons_origin().x, top - 12.0);
+            draw_rectangle(
+                x - 6.0,
+                y - 18.0,
+                d.width + 12.0,
+                26.0,
+                Color::new(0.0, 0.0, 0.0, 0.7),
+            );
+            draw_text(&b.hint, x, y, 18.0, WHITE);
+        }
     }
 
     game.minimap

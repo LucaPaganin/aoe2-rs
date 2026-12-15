@@ -37,8 +37,9 @@ cargo run --release -p realms-sim --example headless -- <seed> <minutes>
 | Right click | Contextual order: move, gather, build/help build, attack; on a selected building it sets the rally point |
 | Arrows, screen edge, middle drag, wheel | Move and zoom the camera |
 | Minimap click | Jump the camera there (right click = order there) |
-| `H` `F` `M` `L` `N` `B` `T` (workers selected) | Place House, Farm, Mill, Lumber Camp, Mining Camp, Barracks, Town Hall (Shift keeps placing) |
-| `Q` `W` (building selected) | Train units; `X` cancels the last one, `R` sets the rally point |
+| `H` `F` `M` `L` `N` `B` `T` `K` `D` `V` (workers selected) | Place House, Farm, Mill, Lumber Camp, Mining Camp, Barracks, Town Hall, Smithy, Stable, Siege Workshop (Shift keeps placing) |
+| `Q` `W` `E` (building selected) | Train units; `X` cancels the last one, `R` sets the rally point |
+| `T` `Y` `U` `I` `O` `P` `G` `J` (building selected) | Research the age or technologies listed on the buttons; `C` cancels the research. Hover a button for details |
 | `A` / `S` | Attack-move / stop |
 | `.` | Cycle idle workers |
 | `Space` | Centre on your Town Hall |
@@ -55,10 +56,12 @@ you have explored and only attack what you can see or remember.
 
 - **Resources:** food (berry bushes, farms), wood (trees), gold and stone (mines).
   Workers carry 10 at a time to the nearest suitable drop-off.
-- **Units:** Worker, Soldier (melee), Archer (range 4).
+- **Ages:** Dawn, Iron and Crown; advance at the Town Hall once you own the required buildings. Each age unlocks units, buildings and upgrades.
+- **Units:** Worker, Soldier, Pikeman (strong vs cavalry), Archer (range 4), Rider (strong vs archers), Ram (siege, destroys buildings). Units have armor and bonus damage; see `docs/design.md`.
+- **Technologies:** 15 upgrades for gathering, carrying and military stats, researched at Town Hall, camps, Mill and Smithy.
 - **Buildings:** Town Hall (drop-off for everything, trains workers, +5 pop),
   House (+5 pop), Farm (renewable food until exhausted), Mill / Lumber Camp /
-  Mining Camp (drop-offs), Barracks (trains Soldiers and Archers).
+  Mining Camp (drop-offs), Barracks, Smithy, Stable, Siege Workshop.
 - **AI opponent:** balances workers between resources, builds houses and farms,
   expands with drop-off camps and sends growing attack waves.
 
@@ -70,6 +73,7 @@ All balance numbers live in [`crates/sim/src/data.rs`](crates/sim/src/data.rs).
 crates/
   sim/      realms-sim: headless, deterministic game logic (no dependencies)
     data.rs     units, buildings, resources and their stats
+    tech.rs     ages, technologies, research and per-player modifiers
     map.rs      terrain + occupancy grid
     mapgen.rs   procedural skirmish map
     path.rs     A* (8 directions, falls back to closest reachable tile)
@@ -92,8 +96,8 @@ Ideas for the next steps, roughly in order:
 
 1. Line of sight blocked by forests and terrain (fog of war itself is in)
 2. Formations and smarter group movement (soft unit collision is in)
-3. Ages (tech progression) and upgrades at a Blacksmith-style building
-4. More units (cavalry, siege) with attack bonuses and armor
+3. ~~Ages and upgrades~~ (done)
+4. ~~Cavalry, siege, armor and attack bonuses~~ (done); towers and a stronger, adaptive AI next
 5. Walls, towers and garrisoning
 6. Richer animation, particles and sound
 7. Save/load and replays (the sim is already deterministic)

@@ -23,6 +23,9 @@ Everything is original: name, units, buildings, art and audio.
 | 2026-12-15 | Fog of war is part of the sim, per player: tiles are visible (in sight now), explored (seen once) or unexplored. Radius-based sight (units `sight`, buildings `BuildingKind::sight`), no terrain line-of-sight yet. Seen buildings/resources stay as *ghosts* (last-seen snapshot) until the spot is seen again. The AI follows the same rules and scouts the mirrored corner when it knows nothing about the enemy. |
 | 2026-12-15 | Unit collision is *soft*: after each tick overlapping units push each other apart (`World::separate_units`, body radius in `UnitStats`). Working/fighting units hold ground (priority 8), walking units 4, idle units 1 (they yield most). Walking units are never pushed backwards, only sideways, so crowds cannot pin a unit at the edge of its destination. Pushes never enter unwalkable tiles. Units do not block pathfinding. |
 | 2026-12-15 | Graphics: top-down 3/4 view with procedural sprites painted in code at startup (`client/src/art.rs`): supersampled, lit, packed in one atlas; terrain baked to a texture with shorelines. No external assets for now; real hand-made sprites can replace atlas entries later. |
+| 2026-12-15 | Three ages (Dawn → Iron → Crown). Advancing is researched at the Town Hall (Iron 400F 100G / 40 s, Crown 600F 300G / 55 s) and needs buildings: Iron needs 2 different economy/military buildings, Crown needs a Smithy and a Stable. The age gates units, buildings and technologies. All numbers: `tech.rs` and `data.rs`. |
+| 2026-12-15 | Technologies are plain data (`tech.rs`, `TECHS` table of `Effect`s). Owning one adds its effects to the player's `Modifiers` (gather speed per resource, carry capacity, attack/range/armor per `UnitClass`). Sim code reads stats through `World::unit_attack/unit_range/unit_armor` and `Modifiers`, never `UnitStats` directly, so upgrades always apply. A building researches one thing at a time, in parallel with training; cancelling refunds in full. |
+| 2026-12-15 | Combat: each unit has a class (Worker, Infantry, Archer, Cavalry, Siege), an attack type (melee/pierce), melee and pierce armor, and optional bonus damage vs a class. Damage = max(1, attack + upgrades + class bonus − armor of the matching type). Buildings take `building_attack` instead (rams: 40). Rams only auto-acquire buildings, so soldiers must protect them. |
 
 > Decisions from the earlier planning chat (outside this repository) have not
 > been captured yet. Add them here when available and reconcile the code.
@@ -38,23 +41,43 @@ off at the nearest suitable building.
 
 **Units**
 
-| Unit | HP | Attack (vs bldg) | Range | Speed | Cost | Train |
-|---|---|---|---|---|---|---|
-| Worker | 25 | 3 (1) | 1 | 1.8 | 50F | 8 s |
-| Soldier | 50 | 7 (4) | 1 | 1.6 | 60F 20G | 10 s |
-| Archer | 30 | 5 (1) | 4 | 1.7 | 25W 45G | 12 s |
+| Unit | Class | HP | Attack (vs bldg) | Armor m/p | Range | Speed | Cost | Train | Age |
+|---|---|---|---|---|---|---|---|---|---|
+| Worker | Worker | 25 | 3 (1) | 0/0 | 1 | 1.8 | 50F | 8 s | Dawn |
+| Soldier | Infantry | 50 | 7 (4) | 1/1 | 1 | 1.6 | 60F 20G | 10 s | Dawn |
+| Pikeman | Infantry | 45 | 3 (2), +9 vs Cavalry | 0/2 | 1 | 1.6 | 40F 25W | 9 s | Iron |
+| Archer | Archer | 30 | 5 (1) | 0/0 | 4 | 1.7 | 25W 45G | 12 s | Iron |
+| Rider | Cavalry | 70 | 8 (3), +6 vs Archer | 1/2 | 1 | 2.6 | 70F 50G | 14 s | Iron |
+| Ram | Siege | 160 | 2 (40) | 1/8 | 1 | 1.1 | 160W 70G | 20 s | Crown |
 
 **Buildings**
 
-| Building | Size | HP | Cost | Role |
-|---|---|---|---|---|
-| Town Hall | 3×3 | 1500 | 275W 100S | Drop-off all, trains Workers, +5 pop |
-| House | 2×2 | 400 | 25W | +5 pop |
-| Farm | 2×2 | 200 | 60W | 300 food, worked by one worker |
-| Mill | 2×2 | 500 | 100W | Food drop-off |
-| Lumber Camp | 2×2 | 500 | 100W | Wood drop-off |
-| Mining Camp | 2×2 | 500 | 100W | Gold/stone drop-off |
-| Barracks | 3×3 | 900 | 175W | Trains Soldiers and Archers |
+| Building | Size | HP | Cost | Age | Role |
+|---|---|---|---|---|---|
+| Town Hall | 3×3 | 1500 | 275W 100S | Dawn | Drop-off all, trains Workers, +5 pop, researches ages |
+| House | 2×2 | 400 | 25W | Dawn | +5 pop |
+| Farm | 2×2 | 200 | 60W | Dawn | 300 food, worked by one worker |
+| Mill | 2×2 | 500 | 100W | Dawn | Food drop-off, farming techs |
+| Lumber Camp | 2×2 | 500 | 100W | Dawn | Wood drop-off, wood techs |
+| Mining Camp | 2×2 | 500 | 100W | Dawn | Gold/stone drop-off, mining techs |
+| Barracks | 3×3 | 900 | 175W | Dawn | Trains Soldiers, Pikemen, Archers |
+| Smithy | 2×2 | 700 | 150W 50S | Iron | Military upgrades |
+| Stable | 3×3 | 900 | 175W | Iron | Trains Riders |
+| Siege Workshop | 3×3 | 1000 | 200W 100S | Crown | Trains Rams |
+
+**Technologies** (15). Each needs the listed age and, where shown, its
+predecessor. Costs: F/W/G/S.
+
+| Tech | Where | Age | Effect |
+|---|---|---|---|
+| Hand Cart → Wheelbarrow | Town Hall | Dawn / Iron | +5 carry each |
+| Iron Axes → Bow Saw | Lumber Camp | Dawn / Iron | wood +20% each |
+| Plough → Crop Rotation | Mill | Dawn / Iron | food +20% each |
+| Gold Picks, Stone Picks | Mining Camp | Dawn | gold / stone +20% |
+| Forged Blades | Smithy | Iron | infantry +1 attack |
+| Chain Mail → Plate Mail | Smithy | Iron / Crown | infantry +1 / +2 melee armor (+1 pierce for Plate) |
+| Leather Vests → Horse Armor | Smithy | Iron / Crown | +1 pierce armor / cavalry +2/+2 |
+| Barbed Arrows → Bracers | Smithy | Iron / Crown | archers +1 attack (+1 range for Bracers) |
 
 Population cap 200. Authoritative numbers: `crates/sim/src/data.rs` (keep this
 table in sync when they change).
@@ -63,7 +86,9 @@ table in sync when they change).
 
 **AI:** balances workers across resources, builds houses before being housed,
 farms when wild food runs out, drop-off camps near wood and gold, up to two
-barracks, attack-moves at the enemy Town Hall in waves starting at 5 units and
+barracks, ages up (saving resources while it can afford it), builds a Smithy,
+Stable and Siege Workshop, researches economy then military techs, and
+attack-moves at the enemy Town Hall in waves starting at 5 units and
 growing by 2. It plays under fog: it only uses explored resources and ground,
 and targets enemies it has seen (or the mirrored corner when it has seen none).
 
@@ -73,7 +98,8 @@ and targets enemies it has seen (or the mirrored corner when it has seen none).
 - Units chasing a target keep chasing it after it leaves their sight.
 - The AI only scouts by guessing the mirrored map corner; it has no dedicated scouts.
 - Collision is soft only: units never block each other's paths, so a dense column squeezes through chokepoints by pushing; group moves use a simple spread-out formation, not true formations.
-- No armor or damage bonuses; combat is plain HP minus attack.
+- The AI trains a fixed unit cycle: it does not adapt its composition to what it sees, and it does not research at the Smithy before it has an army of 4.
+- Rams cannot be garrisoned or repaired; there are no towers or walls to use them on yet.
 - Stone has no use yet besides the Town Hall.
 - Only one map type and one AI difficulty.
 - Client input has only been smoke-tested in spectate mode, not by hand.
@@ -82,8 +108,8 @@ and targets enemies it has seen (or the mirrored corner when it has seen none).
 
 1. ~~Fog of war~~ (done); line of sight blocked by forests/hills
 2. ~~Unit collision / separation~~ (done); formations and better group movement
-3. Tech tiers ("eras") and upgrades at a research building
-4. More units (cavalry, siege) with armor and attack bonuses
+3. ~~Tech tiers and upgrades~~ (done: ages, 15 techs)
+4. ~~More units with armor and attack bonuses~~ (done: pikeman, rider, ram); more unit variety and a Castle-like unique unit later
 5. Walls, towers, garrisoning (gives stone a purpose)
 6. Richer animation (attack poses, death), particles, sound
 7. Save/load and replays (sim is already deterministic)

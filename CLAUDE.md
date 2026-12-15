@@ -22,6 +22,7 @@ Read it before adding features and update it when a decision changes.
 ```
 crates/sim/      realms-sim: headless, deterministic game logic, zero dependencies
   src/data.rs      all stats and balance numbers (units, buildings, resources)
+  src/tech.rs      ages, 15 technologies, research, per-player Modifiers
   src/map.rs       terrain + occupancy grid
   src/mapgen.rs    procedural 1v1 skirmish map
   src/path.rs      A* (8-dir, no corner cutting, falls back to closest tile)
@@ -49,7 +50,9 @@ crates/client/   realms-client: macroquad window, camera, input, rendering, HUD
 - During `step()` each entity is temporarily removed from `entities` while it
   updates. Queries that should include the entity itself must account for this
   (see the population-cap handling in `update_building`).
-- Balance numbers belong in `data.rs`, not scattered through logic.
+- Balance numbers belong in `data.rs` (units/buildings) and `tech.rs` (ages,
+  techs), not scattered through logic. Read unit stats through
+  `World::unit_attack/unit_range/unit_armor` so researched upgrades apply.
 - Unit collision is soft separation at the end of `step()` (`separate_units`).
   Keep it deterministic (sorted sweep, stable tie-breaks) and keep the rule that
   walking units are never pushed backwards; a livelock at destination edges

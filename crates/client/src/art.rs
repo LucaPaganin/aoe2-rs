@@ -338,12 +338,10 @@ impl Art {
                 let (canvas, overhang) = paint_building(kind, pc);
                 buildings.insert((kind, player), p.add(canvas, 0.0, overhang));
             }
-            for kind in [UnitKind::Worker, UnitKind::Soldier, UnitKind::Archer] {
+            for kind in UnitKind::ALL {
                 for frame in 0..2 {
-                    units.insert(
-                        (kind, player, frame),
-                        p.add(paint_unit(kind, pc, frame), 0.45, 0.82),
-                    );
+                    let (canvas, ax, ay) = paint_unit(kind, pc, frame);
+                    units.insert((kind, player, frame), p.add(canvas, ax, ay));
                 }
             }
         }
@@ -845,6 +843,9 @@ fn paint_building(kind: BuildingKind, pc: C) -> (Canvas, f32) {
         BuildingKind::Barracks => 0.8,
         BuildingKind::Mill => 0.9,
         BuildingKind::LumberCamp | BuildingKind::MiningCamp => 0.5,
+        BuildingKind::Smithy => 0.7,
+        BuildingKind::Stable => 0.9,
+        BuildingKind::SiegeWorkshop => 0.9,
         BuildingKind::Farm => 0.0,
     };
     let mut c = Canvas::new(size, size + o);
@@ -1027,6 +1028,87 @@ fn paint_building(kind: BuildingKind, pc: C) -> (Canvas, f32) {
             c.rect(0.85, bottom - 0.52, 1.15, bottom - 0.48, pc);
             c.blob(MILL_HUB.0, MILL_HUB.1, 0.07, 0.07, hex(0x4a3020), 22);
         }
+        BuildingKind::Smithy => {
+            stone_wall(&mut c, 0.12, o + 0.9, 1.88, bottom, hex(0x8f8a80), 31);
+            stone_wall(&mut c, 1.35, 0.05, 1.7, o + 0.6, hex(0x7d7870), 32);
+            c.blob(1.52, 0.05, 0.14, 0.05, hex(0xd9622a), 33);
+            roof(
+                &mut c,
+                0.08,
+                1.92,
+                o + 0.95,
+                o + 0.15,
+                0.3,
+                hex(0x4f5560),
+                RoofStyle::Shingles,
+                34,
+            );
+            // Open forge with glowing coals and an anvil.
+            c.rect(0.3, bottom - 0.7, 1.0, bottom, hex(0x241810));
+            c.blob(0.65, bottom - 0.15, 0.3, 0.12, hex(0xe8742a), 35);
+            c.blob(0.65, bottom - 0.2, 0.15, 0.07, hex(0xffc060), 36);
+            c.rect(1.25, bottom - 0.3, 1.65, bottom - 0.2, hex(0x3a3d44));
+            c.rect(1.35, bottom - 0.2, 1.55, bottom, hex(0x2c2e34));
+            flag(&mut c, 0.18, 0.0, pc);
+        }
+        BuildingKind::Stable => {
+            plaster_wall(&mut c, 0.12, o + 1.1, 2.88, bottom, hex(0xb8925c), 37);
+            roof(
+                &mut c,
+                0.08,
+                2.92,
+                o + 1.18,
+                o + 0.1,
+                0.5,
+                hex(0x7a5a3a),
+                RoofStyle::Thatch,
+                38,
+            );
+            // Wide double door and hay.
+            door(&mut c, 1.1, bottom, 0.95, 1.0);
+            c.line(1.1, bottom - 0.5, 1.1, bottom, 0.03, hex(0x2a1a10));
+            for (x, y) in [
+                (2.25, bottom - 0.12),
+                (2.5, bottom - 0.1),
+                (2.38, bottom - 0.3),
+            ] {
+                c.blob(x, y, 0.2, 0.14, hex(0xd6b95a), 39);
+            }
+            // Fence rail.
+            c.line(1.8, bottom - 0.5, 2.85, bottom - 0.5, 0.035, hex(0x5a3a22));
+            c.line(1.8, bottom - 0.3, 2.85, bottom - 0.3, 0.035, hex(0x5a3a22));
+            banner(&mut c, 1.62, o + 1.2, 0.2, 0.5, pc);
+            flag(&mut c, 1.5, 0.0, pc);
+        }
+        BuildingKind::SiegeWorkshop => {
+            stone_wall(&mut c, 0.12, o + 1.6, 2.88, bottom, hex(0x8a8478), 40);
+            roof(
+                &mut c,
+                0.08,
+                2.92,
+                o + 1.5,
+                o + 0.1,
+                0.45,
+                hex(0x6d5a48),
+                RoofStyle::Shingles,
+                41,
+            );
+            // Open bay with a half-built ram frame inside.
+            c.rect(0.4, o + 1.5, 2.6, bottom, hex(0x2a1d14));
+            for x in [0.4, 1.5, 2.6] {
+                c.rect(x - 0.06, o + 1.45, x + 0.06, bottom, hex(0x5a3a22));
+            }
+            c.line(0.65, bottom - 0.4, 2.3, bottom - 0.45, 0.15, hex(0x8a5e34));
+            c.blob(2.35, bottom - 0.45, 0.1, 0.09, hex(0x9a9ea6), 42);
+            for x in [0.9, 1.9] {
+                c.blob(x, bottom - 0.12, 0.13, 0.13, hex(0x3a2818), 43);
+                c.ellipse(x, bottom - 0.12, 0.04, 0.04, hex(0x8a8a8a));
+            }
+            // Winch on the roof.
+            c.blob(2.5, o + 0.1, 0.16, 0.16, hex(0x5a3a22), 44);
+            c.line(2.5, o + 0.1, 2.5, o + 0.55, 0.03, hex(0xcfc7b0));
+            flag(&mut c, 0.2, 0.0, pc);
+        }
         BuildingKind::Farm => {
             let soil = hex(0x6e4f2c);
             c.rect_fn(0.06, 0.06, 1.94, 1.94, |x, y| {
@@ -1067,7 +1149,16 @@ fn paint_building(kind: BuildingKind, pc: C) -> (Canvas, f32) {
 // Units
 // ---------------------------------------------------------------------------
 
-fn paint_unit(kind: UnitKind, pc: C, frame: u8) -> Canvas {
+/// Returns the canvas and the entity anchor inside it (tiles).
+fn paint_unit(kind: UnitKind, pc: C, frame: u8) -> (Canvas, f32, f32) {
+    match kind {
+        UnitKind::Rider => (paint_rider(pc, frame), 0.7, 0.95),
+        UnitKind::Ram => (paint_ram(pc, frame), 0.8, 0.8),
+        _ => (paint_foot_unit(kind, pc, frame), 0.45, 0.82),
+    }
+}
+
+fn paint_foot_unit(kind: UnitKind, pc: C, frame: u8) -> Canvas {
     let mut c = Canvas::new(0.9, 1.0);
     let cx = 0.45;
     let skin = hex(0xe2b48c);
@@ -1106,7 +1197,7 @@ fn paint_unit(kind: UnitKind, pc: C, frame: u8) -> Canvas {
         pc
     };
     c.blob(cx, 0.58, 0.16, 0.19, tunic, 1);
-    if kind == UnitKind::Soldier {
+    if matches!(kind, UnitKind::Soldier | UnitKind::Pikeman) {
         // Mail shirt over the tunic.
         c.paint(cx - 0.15, 0.44, cx + 0.15, 0.66, |x, y| {
             let (nx, ny) = ((x - cx) / 0.15, (y - 0.56) / 0.12);
@@ -1155,6 +1246,22 @@ fn paint_unit(kind: UnitKind, pc: C, frame: u8) -> Canvas {
             });
             c.blob(cx - 0.17, 0.6, 0.04, 0.04, steel, 7);
         }
+        UnitKind::Pikeman => {
+            // Open helm and a long spear held upright.
+            c.paint(cx - 0.12, 0.2, cx + 0.12, 0.32, |x, y| {
+                let (nx, ny) = ((x - cx) / 0.12, (y - 0.32) / 0.12);
+                (nx * nx + ny * ny <= 1.0 && y <= 0.32)
+                    .then(|| shade(steel, 1.1 - 0.4 * (nx + 1.0) / 2.0))
+            });
+            c.line(cx + 0.2, 0.9, cx + 0.2, 0.0, 0.03, wood);
+            c.poly(
+                &[(cx + 0.2, -0.02), (cx + 0.15, 0.1), (cx + 0.25, 0.1)],
+                steel,
+            );
+            c.blob(cx + 0.2, 0.62, 0.035, 0.035, skin, 10);
+            c.rect(cx + 0.17, 0.2, cx + 0.23, 0.26, pc);
+        }
+        UnitKind::Rider | UnitKind::Ram => {}
         UnitKind::Archer => {
             c.blob(cx, 0.29, 0.13, 0.1, shade(pc, 0.7), 8);
             c.blob(cx + 0.02, 0.36, 0.07, 0.07, skin, 9);
@@ -1164,6 +1271,83 @@ fn paint_unit(kind: UnitKind, pc: C, frame: u8) -> Canvas {
                 ((d - 0.24).abs() < 0.018 && dx > 0.1).then_some(wood)
             });
             c.line(cx + 0.26, 0.4, cx + 0.26, 0.72, 0.01, hex(0xeeeeee));
+        }
+    }
+    c
+}
+
+fn paint_rider(pc: C, frame: u8) -> Canvas {
+    let mut c = Canvas::new(1.4, 1.2);
+    let coat = hex(0x7a4a2a);
+    let dark = hex(0x2c1a10);
+    let steel = hex(0xc8ccd4);
+    let skin = hex(0xe2b48c);
+    let (a, b) = if frame == 0 {
+        (0.05, -0.05)
+    } else {
+        (-0.06, 0.06)
+    };
+    // Far legs, body, near legs.
+    for (x, off) in [(0.45, a), (0.95, b)] {
+        c.line(x, 0.72, x + off, 1.02, 0.06, shade(coat, 0.7));
+    }
+    c.line(0.28, 0.65, 0.2, 0.8, 0.05, coat);
+    c.blob(0.7, 0.68, 0.42, 0.2, coat, 1);
+    for (x, off) in [(0.38, b), (1.0, a)] {
+        c.line(x, 0.74, x + off, 1.04, 0.065, coat);
+        c.ellipse(x + off, 1.05, 0.05, 0.025, dark);
+    }
+    // Neck, head, mane.
+    c.poly(&[(0.95, 0.6), (1.12, 0.3), (1.25, 0.38), (1.1, 0.72)], coat);
+    c.blob(1.25, 0.42, 0.12, 0.08, coat, 2);
+    c.line(1.0, 0.45, 1.12, 0.3, 0.05, dark);
+    c.line(0.3, 0.6, 0.18, 0.78, 0.045, dark);
+    // Saddle cloth in player colour.
+    c.rect(0.55, 0.5, 0.88, 0.62, pc);
+    // Rider.
+    c.blob(0.7, 0.4, 0.1, 0.15, pc, 3);
+    c.blob(0.7, 0.2, 0.08, 0.08, skin, 4);
+    c.paint(0.6, 0.08, 0.8, 0.2, |x, y| {
+        let (nx, ny) = ((x - 0.7) / 0.1, (y - 0.2) / 0.12);
+        (nx * nx + ny * ny <= 1.0 && y <= 0.2).then_some(steel)
+    });
+    c.line(0.8, 0.44, 1.3, 0.02, 0.03, hex(0x7a5232));
+    c.poly(&[(1.3, 0.02), (1.22, 0.04), (1.32, -0.06)], steel);
+    c
+}
+
+fn paint_ram(pc: C, frame: u8) -> Canvas {
+    let mut c = Canvas::new(1.6, 1.0);
+    let wood = hex(0x7a5232);
+    let dark = hex(0x3a2414);
+    let steel = hex(0xc8ccd4);
+    // Swinging log with an iron cap.
+    c.line(0.1, 0.62, 1.45, 0.58, 0.15, shade(wood, 1.1));
+    c.blob(1.5, 0.58, 0.07, 0.08, steel, 1);
+    // Frame posts and hide roof.
+    for x in [0.35, 1.15] {
+        c.rect(x - 0.04, 0.3, x + 0.04, 0.8, dark);
+    }
+    c.poly_fn(
+        &[(0.2, 0.38), (0.55, 0.14), (1.0, 0.14), (1.3, 0.38)],
+        |x, _| shade(hex(0x8a6a48), 1.15 - 0.3 * (x - 0.2)),
+    );
+    c.rect(0.5, 0.2, 0.9, 0.3, pc);
+    // Wheels, spokes turn between frames.
+    for x in [0.4, 1.15] {
+        c.blob(x, 0.82, 0.13, 0.13, dark, 2);
+        c.ellipse(x, 0.82, 0.04, 0.04, hex(0x8a8a8a));
+        let ang = if frame == 0 { 0.0f32 } else { 0.7 };
+        for k in 0..2 {
+            let a = ang + k as f32 * 1.57;
+            c.line(
+                x - 0.11 * a.cos(),
+                0.82 - 0.11 * a.sin(),
+                x + 0.11 * a.cos(),
+                0.82 + 0.11 * a.sin(),
+                0.02,
+                hex(0x8a8a8a),
+            );
         }
     }
     c
