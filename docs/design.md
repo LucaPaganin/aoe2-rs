@@ -30,6 +30,7 @@ Everything is original: name, units, buildings, art and audio.
 | 2026-12-15 | Replays and saves are the same thing: map seed + every accepted command with its tick (`replay.rs`, text format with floats as hex bits). The sim logs commands when `World::log` is set. Loading replays the log to the saved tick (AI state restarts fresh). `World::state_hash` checksums the whole state. |
 | 2026-12-15 | Multiplayer is lockstep (`crates/net`): turns of 4 ticks, local input scheduled 2 turns ahead, both sides apply both players' commands in player order, each turn message carries a state hash so desyncs are flagged immediately. TCP, one line per message, std only; host is player 0. No pause or speed change in network games. |
 | 2026-12-15 | Watch Tower and Wall (Iron Age). Towers and the Town Hall shoot enemy units in range; each garrisoned unit (right-click a friendly tower/hall) adds an arrow per volley and units pop out when the building falls. Walls are 1×1 stone blocks that block pathing; units attack them like any building. |
+| 2026-12-15 | Dense forest blocks line of sight (Bresenham ray per tile in the sight radius, `Vision::blocked`). The opacity grid is computed once per vision update in `World::opacity_grid`; lone trees do not block, so the fog does not get speckled. The client needed no change: it renders the sim's vision. |
 
 > Decisions from the earlier planning chat (outside this repository) have not
 > been captured yet. Add them here when available and reconcile the code.
@@ -100,7 +101,7 @@ and targets enemies it has seen (or the mirrored corner when it has seen none).
 
 ## Known limitations
 
-- Fog of war is radius-only: no line of sight blocked by terrain or forests.
+- Line of sight is blocked only by dense forest (trees with 2+ tree neighbours); buildings and units never block it.
 - Units chasing a target keep chasing it after it leaves their sight.
 - The AI only scouts by guessing the mirrored map corner; it has no dedicated scouts.
 - Collision is soft only: units never block each other's paths, so a dense column squeezes through chokepoints by pushing; group moves use a simple spread-out formation, not true formations.
@@ -112,7 +113,7 @@ and targets enemies it has seen (or the mirrored corner when it has seen none).
 
 ## Roadmap
 
-1. ~~Fog of war~~ (done); line of sight blocked by forests/hills
+1. ~~Fog of war~~ (done, with forest line of sight)
 2. ~~Unit collision / separation~~ (done); formations and better group movement
 3. ~~Tech tiers and upgrades~~ (done: ages, 15 techs)
 4. ~~More units with armor and attack bonuses~~ (done: pikeman, rider, ram); more unit variety and a Castle-like unique unit later

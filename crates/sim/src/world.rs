@@ -339,9 +339,51 @@ impl World {
 
     /// Recomputes what every player can currently see.
     pub fn update_vision(&mut self) {
+        let opaque = self.opacity_grid();
         for (p, v) in self.vision.iter_mut().enumerate() {
-            v.update(p as PlayerId, &self.entities);
+            v.update(p as PlayerId, &self.entities, &opaque);
         }
+    }
+
+    /// Tiles that block line of sight: trees that stand in a dense stand
+    /// (at least two tree neighbours), so a lone tree does not cast a shadow.
+    pub fn opacity_grid(&self) -> Vec<bool> {
+        let (w, h) = (self.map.width, self.map.height);
+        let mut tree = vec![false; (w * h) as usize];
+        for e in self.entities.values() {
+            if e.node_kind() == Some(NodeKind::Tree) && e.alive() {
+                let t = e.tile();
+                if self.map.in_bounds(t) {
+                    tree[(t.y * w + t.x) as usize] = true;
+                }
+            }
+        }
+        let mut opaque = vec![false; tree.len()];
+        for y in 0..h {
+            for x in 0..w {
+                if !tree[(y * w + x) as usize] {
+                    continue;
+                }
+                let mut n = 0;
+                for (dx, dy) in [
+                    (-1, -1),
+                    (0, -1),
+                    (1, -1),
+                    (-1, 0),
+                    (1, 0),
+                    (-1, 1),
+                    (0, 1),
+                    (1, 1),
+                ] {
+                    let (nx, ny) = (x + dx, y + dy);
+                    if nx >= 0 && ny >= 0 && nx < w && ny < h && tree[(ny * w + nx) as usize] {
+                        n += 1;
+                    }
+                }
+                opaque[(y * w + x) as usize] = n >= 2;
+            }
+        }
+        opaque
     }
 
     /// `e` is owned by `player` or currently in sight of `player`.
@@ -2541,5 +2583,40 @@ mod tests {
         .unwrap();
         run(&mut w, 30.0);
         assert!(w.entities[&u].pos.x < 20.0);
+    }
+
+    // ------------------------------------------------------------------
+    // Line of sight
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn dense_forest_blocks_sight_but_lone_trees_do_not() {
+        let seen_behind = |trees: &[(i32, i32)]| {
+            let mut w = world();
+            w.set_fog(true);
+            for &(x, y) in trees {
+                w.spawn_node(NodeKind::Tree, TilePos::new(x, y)).unwrap();
+            }
+            w.spawn_unit(0, UnitKind::Soldier, Vec2::new(10.5, 20.5));
+            w.update_vision();
+            w.vision[0].is_visible(TilePos::new(15, 20))
+        };
+        assert!(seen_behind(&[]));
+        // One lone tree in the way casts no shadow.
+        assert!(seen_behind(&[(12, 20)]));
+        // A thick wall of trees does.
+        let forest: Vec<(i32, i32)> = (12..15)
+            .flat_map(|x| (16..25).map(move |y| (x, y)))
+            .collect();
+        assert!(!seen_behind(&forest));
+        // The first row of trees themselves can still be seen.
+        let mut w = world();
+        w.set_fog(true);
+        for &(x, y) in &forest {
+            w.spawn_node(NodeKind::Tree, TilePos::new(x, y)).unwrap();
+        }
+        w.spawn_unit(0, UnitKind::Soldier, Vec2::new(10.5, 20.5));
+        w.update_vision();
+        assert!(w.vision[0].is_visible(TilePos::new(12, 20)));
     }
 }

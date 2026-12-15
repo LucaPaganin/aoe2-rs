@@ -59,7 +59,7 @@ You win when the rival has no units or buildings left.
 
 The map starts in darkness. Your units and buildings reveal the area around
 them; ground you have seen stays visible but dimmed, and enemy buildings you
-have seen are remembered as they were last seen. You can only build on ground
+have seen are remembered as they were last seen. Dense forest blocks your view of what lies behind it. You can only build on ground
 you have explored and only attack what you can see or remember.
 
 ## Game content (v0.1)
@@ -106,7 +106,7 @@ multiplayer and replays straightforward later.
 
 Ideas for the next steps, roughly in order:
 
-1. Line of sight blocked by forests and terrain (fog of war itself is in)
+1. ~~Line of sight blocked by forests~~ (done)
 2. Formations and smarter group movement (soft unit collision is in)
 3. ~~Ages and upgrades~~ (done)
 4. ~~Cavalry, siege, armor and attack bonuses~~ (done); towers and a stronger, adaptive AI next

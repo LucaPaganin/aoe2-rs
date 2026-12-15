@@ -5,6 +5,10 @@
 //! *explored* once it has been seen at least once. Buildings and resource
 //! nodes the player has seen are remembered as *ghosts* (a snapshot of the
 //! entity as it was last seen) until the spot is observed again.
+//!
+//! Dense forest blocks line of sight: a tile behind it stays hidden unless
+//! another entity sees it from a clearer angle. Standing at the edge of a
+//! forest you see its first row of trees but not beyond.
 
 use std::collections::BTreeMap;
 
@@ -80,14 +84,14 @@ impl Vision {
     }
 
     /// Marks every tile whose centre lies within `radius` of `pos`.
-    fn reveal(&mut self, pos: Vec2, radius: f32) {
+    fn reveal(&mut self, pos: Vec2, radius: f32, opaque: &[bool]) {
         let r = radius.ceil() as i32 + 1;
         let (cx, cy) = (pos.x.floor() as i32, pos.y.floor() as i32);
         let r2 = radius * radius;
         for y in (cy - r).max(0)..=(cy + r).min(self.height - 1) {
             for x in (cx - r).max(0)..=(cx + r).min(self.width - 1) {
                 let (dx, dy) = (x as f32 + 0.5 - pos.x, y as f32 + 0.5 - pos.y);
-                if dx * dx + dy * dy <= r2 {
+                if dx * dx + dy * dy <= r2 && !self.blocked(opaque, (cx, cy), (x, y)) {
                     let i = (y * self.width + x) as usize;
                     self.visible[i] = true;
                     self.explored[i] = true;
@@ -96,14 +100,43 @@ impl Vision {
         }
     }
 
-    /// Recomputes visibility for the player `me` from `entities`.
-    pub fn update(&mut self, me: u8, entities: &BTreeMap<EntityId, Entity>) {
+    /// True if an opaque tile lies strictly between the two tiles.
+    fn blocked(&self, opaque: &[bool], from: (i32, i32), to: (i32, i32)) -> bool {
+        if from == to {
+            return false;
+        }
+        let (mut x, mut y) = from;
+        let (dx, dy) = ((to.0 - x).abs(), -(to.1 - y).abs());
+        let (sx, sy) = (if x < to.0 { 1 } else { -1 }, if y < to.1 { 1 } else { -1 });
+        let mut err = dx + dy;
+        loop {
+            let e2 = 2 * err;
+            if e2 >= dy {
+                err += dy;
+                x += sx;
+            }
+            if e2 <= dx {
+                err += dx;
+                y += sy;
+            }
+            if (x, y) == to {
+                return false;
+            }
+            if opaque[(y * self.width + x) as usize] {
+                return true;
+            }
+        }
+    }
+
+    /// Recomputes visibility for the player `me` from `entities`. `opaque`
+    /// marks tiles that block line of sight (see `World::opacity_grid`).
+    pub fn update(&mut self, me: u8, entities: &BTreeMap<EntityId, Entity>, opaque: &[bool]) {
         if !self.fog {
             return;
         }
         self.begin();
         for e in entities.values().filter(|e| e.owner == Some(me)) {
-            self.reveal(e.pos, e.vision_radius());
+            self.reveal(e.pos, e.vision_radius(), opaque);
         }
         // Remember what is in sight; forget what is no longer there.
         for e in entities.values() {
