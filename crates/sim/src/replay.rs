@@ -169,6 +169,8 @@ pub struct Replay {
     pub seed: u64,
     pub size: i32,
     pub names: [String; 2],
+    /// Tick the game had reached when it was recorded.
+    pub ticks: u64,
     pub entries: Vec<(u64, PlayerId, Command)>,
 }
 
@@ -186,14 +188,15 @@ impl Replay {
             seed,
             size: world.map.width,
             names: [world.players[0].name.clone(), world.players[1].name.clone()],
+            ticks: world.tick,
             entries: world.log.clone().unwrap_or_default(),
         }
     }
 
     pub fn to_text(&self) -> String {
         let mut s = format!(
-            "ferrum-replay 1\nseed {}\nsize {}\nnames {}|{}\n",
-            self.seed, self.size, self.names[0], self.names[1]
+            "ferrum-replay 1\nseed {}\nsize {}\nnames {}|{}\nticks {}\n",
+            self.seed, self.size, self.names[0], self.names[1], self.ticks
         );
         for (tick, player, cmd) in &self.entries {
             s.push_str(&format!("{tick} {player} {}\n", encode_command(cmd)));
@@ -210,6 +213,7 @@ impl Replay {
         let size = lines.next()?.strip_prefix("size ")?.parse().ok()?;
         let names = lines.next()?.strip_prefix("names ")?;
         let (n0, n1) = names.split_once('|')?;
+        let ticks = lines.next()?.strip_prefix("ticks ")?.parse().ok()?;
         let mut entries = Vec::new();
         for line in lines.filter(|l| !l.trim().is_empty()) {
             let (tick, rest) = line.split_once(' ')?;
@@ -224,6 +228,7 @@ impl Replay {
             seed,
             size,
             names: [n0.to_string(), n1.to_string()],
+            ticks,
             entries,
         })
     }
@@ -245,11 +250,6 @@ impl Replay {
             w.step();
         }
         w
-    }
-
-    /// Last tick that has a recorded command.
-    pub fn last_tick(&self) -> u64 {
-        self.entries.last().map_or(0, |e| e.0)
     }
 }
 

@@ -29,8 +29,10 @@ crates/sim/      realms-sim: headless, deterministic game logic, zero dependenci
   src/world.rs     entities, orders, Command API, fixed-tick step()
   src/vision.rs    fog of war: visible/explored tiles + ghosts of seen buildings
   src/ai.rs        scripted opponent (issues ordinary Commands)
+  src/replay.rs    command text codec, Replay (also used as save game)
   examples/headless.rs   AI-vs-AI match with per-minute economy report
   tests/ai_match.rs      integration tests (AI matches, determinism)
+crates/net/      realms-net: two-player lockstep over TCP (std only), desync hash
 crates/client/   realms-client: macroquad window, camera, input, rendering, HUD
   src/art.rs       procedural sprites (CPU painter, supersampled) packed in one
                    atlas; terrain baked to a texture. All art is made in code.
@@ -65,6 +67,10 @@ crates/client/   realms-client: macroquad window, camera, input, rendering, HUD
   (`can_place_for`), and the AI uses `find_node_known`. Use `World::set_fog(false)`
   in unit tests that do not care about visibility. The client only *renders*
   fog; `reveal_all` (`--spectate`, `--nofog`) is a display switch.
+- **Anything a player does must be a `Command`** so it can be recorded, replayed
+  and sent over the network; new commands need an arm in `replay.rs`'s codec
+  (the match there is exhaustive on purpose). Never let the sim read wall-clock
+  time or local state: both peers must compute the same `World::state_hash`.
 - The client is a thin layer: selection, camera, UI state and drawing only.
 - Art is generated in `art.rs`; new entity kinds need a painter there. Keep
   everything in one atlas (single texture) so drawing stays batched. Sprites
@@ -77,6 +83,8 @@ cargo test --workspace --release        # unit + AI-vs-AI integration tests
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 cargo run --release -p realms-client -- [seed] [--spectate] [--speed N]
+cargo run --release -p realms-client -- 42 --host 7777        # lockstep host
+cargo run --release -p realms-client -- --join 127.0.0.1:7777  # lockstep guest
 cargo run --release -p realms-sim --example headless -- <seed> <minutes>
 ```
 

@@ -27,6 +27,9 @@ Everything is original: name, units, buildings, art and audio.
 | 2026-12-15 | Technologies are plain data (`tech.rs`, `TECHS` table of `Effect`s). Owning one adds its effects to the player's `Modifiers` (gather speed per resource, carry capacity, attack/range/armor per `UnitClass`). Sim code reads stats through `World::unit_attack/unit_range/unit_armor` and `Modifiers`, never `UnitStats` directly, so upgrades always apply. A building researches one thing at a time, in parallel with training; cancelling refunds in full. |
 | 2026-12-15 | Combat: each unit has a class (Worker, Infantry, Archer, Cavalry, Siege), an attack type (melee/pierce), melee and pierce armor, and optional bonus damage vs a class. Damage = max(1, attack + upgrades + class bonus − armor of the matching type). Buildings take `building_attack` instead (rams: 40). Rams only auto-acquire buildings, so soldiers must protect them. |
 | 2026-12-15 | Animation and effects are client-only and procedural. Poses (attack strike/wind-up from the cooldown, gather and build swings, hit flash) are rotations of the existing sprite around the feet. `fx.rs` watches the world each frame: units that vanish become fading corpses, destroyed buildings leave rubble and dust, and particles (chimney smoke, walking dust, gather chips, impact sparks) are spawned from orders and `world.effects`. Nothing here may feed back into the sim. |
+| 2026-12-15 | Replays and saves are the same thing: map seed + every accepted command with its tick (`replay.rs`, text format with floats as hex bits). The sim logs commands when `World::log` is set. Loading replays the log to the saved tick (AI state restarts fresh). `World::state_hash` checksums the whole state. |
+| 2026-12-15 | Multiplayer is lockstep (`crates/net`): turns of 4 ticks, local input scheduled 2 turns ahead, both sides apply both players' commands in player order, each turn message carries a state hash so desyncs are flagged immediately. TCP, one line per message, std only; host is player 0. No pause or speed change in network games. |
+| 2026-12-15 | Watch Tower and Wall (Iron Age). Towers and the Town Hall shoot enemy units in range; each garrisoned unit (right-click a friendly tower/hall) adds an arrow per volley and units pop out when the building falls. Walls are 1×1 stone blocks that block pathing; units attack them like any building. |
 
 > Decisions from the earlier planning chat (outside this repository) have not
 > been captured yet. Add them here when available and reconcile the code.
@@ -65,6 +68,8 @@ off at the nearest suitable building.
 | Smithy | 2×2 | 700 | 150W 50S | Iron | Military upgrades |
 | Stable | 3×3 | 900 | 175W | Iron | Trains Riders |
 | Siege Workshop | 3×3 | 1000 | 200W 100S | Crown | Trains Rams |
+| Watch Tower | 2×2 | 900 | 100W 100S | Iron | Shoots units in range 7 (6 dmg), garrison 5 |
+| Wall | 1×1 | 500 | 5S | Iron | Blocks movement |
 
 **Technologies** (15). Each needs the listed age and, where shown, its
 predecessor. Costs: F/W/G/S.
@@ -113,8 +118,8 @@ and targets enemies it has seen (or the mirrored corner when it has seen none).
 4. ~~More units with armor and attack bonuses~~ (done: pikeman, rider, ram); more unit variety and a Castle-like unique unit later
 5. Walls, towers, garrisoning (gives stone a purpose)
 6. ~~Procedural animation (poses, death, particles)~~ (done); multi-frame sprites, more directions, sound
-7. Save/load and replays (sim is already deterministic)
-8. Lockstep multiplayer
+7. ~~Save/load and replays~~ (done)
+8. ~~Lockstep multiplayer~~ (done, 2 players, no lobby/reconnect)
 
 ## Open questions
 

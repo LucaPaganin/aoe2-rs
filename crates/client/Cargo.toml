@@ -11,4 +11,5 @@ path = "src/main.rs"
 
 [dependencies]
 realms-sim = { path = "../sim" }
+realms-net = { path = "../net" }
 macroquad = "0.4"

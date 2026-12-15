@@ -23,6 +23,15 @@ cargo run --release -p realms-client -- 42 --nofog                # reveal the w
 cargo run --release -p realms-client -- 42 --spectate --fog       # AI vs AI through player 0's fog
 ```
 
+Resume a save, watch a recorded game, or play over the network:
+
+```sh
+cargo run --release -p realms-client -- --load ferrum-save.txt
+cargo run --release -p realms-client -- --replay ferrum-save.txt
+cargo run --release -p realms-client -- 42 --host 7777            # player 1
+cargo run --release -p realms-client -- --join <host-ip>:7777      # player 2
+```
+
 Headless AI-vs-AI match with a per-minute economy report:
 
 ```sh
@@ -42,6 +51,7 @@ cargo run --release -p realms-sim --example headless -- <seed> <minutes>
 | `T` `Y` `U` `I` `O` `P` `G` `J` (building selected) | Research the age or technologies listed on the buttons; `C` cancels the research. Hover a button for details |
 | `A` / `S` | Attack-move / stop |
 | `.` | Cycle idle workers |
+| `F5` | Save the game to `ferrum-save.txt` (single player) |
 | `Space` | Centre on your Town Hall |
 | `P`, `+`/`-` | Pause, game speed |
 
@@ -80,6 +90,8 @@ crates/
     vision.rs   fog of war: visible/explored tiles and remembered ghosts
     world.rs    entities, orders, commands, fixed 20 Hz tick
     ai.rs       scripted opponent, issues ordinary Commands
+    replay.rs   command codec, replays and save games
+  net/      realms-net: lockstep multiplayer over TCP
   client/   realms-client: macroquad window, camera, input, rendering, HUD
     art.rs      procedural sprite painter + atlas + baked terrain
     render.rs   depth-sorted drawing, animation, HUD, minimap
@@ -100,5 +112,5 @@ Ideas for the next steps, roughly in order:
 4. ~~Cavalry, siege, armor and attack bonuses~~ (done); towers and a stronger, adaptive AI next
 5. Walls, towers and garrisoning
 6. ~~Procedural animation and particles~~ (done); multi-frame sprites and sound
-7. Save/load and replays (the sim is already deterministic)
-8. Lockstep multiplayer
+7. ~~Save/load and replays~~ (done)
+8. ~~Lockstep multiplayer~~ (done)

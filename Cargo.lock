@@ -261,6 +261,14 @@ name = "realms-client"
 version = "0.1.0"
 dependencies = [
  "macroquad",
+ "realms-net",
+ "realms-sim",
+]
+
+[[package]]
+name = "realms-net"
+version = "0.1.0"
+dependencies = [
  "realms-sim",
 ]
 

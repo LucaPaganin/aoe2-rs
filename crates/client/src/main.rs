@@ -8,10 +8,12 @@ mod fx;
 mod render;
 
 use macroquad::prelude::*;
+use realms_net::{Session, Step};
 use realms_sim::ai::AiController;
 use realms_sim::data::BuildingKind;
 use realms_sim::mapgen;
 use realms_sim::math::{TilePos, Vec2 as WPos};
+use realms_sim::replay::Replay;
 use realms_sim::world::{Command, CommandError, Order, PlayerId, World, DT};
 use realms_sim::{EntityId, Research, UnitKind};
 
@@ -20,6 +22,7 @@ pub const TOP_BAR: f32 = 28.0;
 pub const PANEL_H: f32 = 170.0;
 pub const MINIMAP: f32 = 150.0;
 const SPEEDS: [f32; 4] = [1.0, 1.5, 2.0, 4.0];
+const SAVE_FILE: &str = "ferrum-save.txt";
 
 pub struct Camera {
     /// Top-left of the view, in screen pixels at the current zoom.
@@ -109,7 +112,11 @@ pub struct Marker {
 
 pub struct Game {
     pub world: World,
-    pub ai: AiController,
+    pub ai: Option<AiController>,
+    /// Lockstep connection when playing against another person.
+    pub net: Option<Session>,
+    /// A recorded game being watched, and the next entry to feed to the sim.
+    pub replay: Option<(Replay, usize)>,
     /// Optional AI for our own side (`--spectate`), handy for demos and testing.
     pub autopilot: Option<AiController>,
     pub me: PlayerId,
@@ -135,12 +142,20 @@ pub struct Game {
 
 impl Game {
     fn new(seed: u64, spectate: bool) -> Self {
-        let world = mapgen::skirmish(seed, mapgen::DEFAULT_SIZE, ["You", "Rival"]);
+        let mut world = mapgen::skirmish(seed, mapgen::DEFAULT_SIZE, ["You", "Rival"]);
+        world.log = Some(Vec::new());
+        let mut g = Self::from_world(world, seed, 0, spectate);
+        g.ai = Some(AiController::new(1));
+        g
+    }
+
+    /// A game over an existing world; the caller decides who plays what.
+    fn from_world(world: World, seed: u64, me: PlayerId, spectate: bool) -> Self {
         let mut cam = Camera {
             offset: vec2(0.0, 0.0),
             zoom: 1.0,
         };
-        if let Some(home) = mapgen::home_of(&world, 0) {
+        if let Some(home) = mapgen::home_of(&world, me) {
             cam.center_on(home);
         }
         let minimap = render::Minimap::new(&world);
@@ -148,9 +163,11 @@ impl Game {
         let fog = render::FogLayer::new(&world);
         Self {
             world,
-            ai: AiController::new(1),
-            autopilot: spectate.then(|| AiController::new(0)),
-            me: 0,
+            ai: None,
+            net: None,
+            replay: None,
+            autopilot: spectate.then(|| AiController::new(me)),
+            me,
             seed,
             cam,
             selection: Vec::new(),
@@ -175,11 +192,29 @@ impl Game {
         SPEEDS[self.speed_idx]
     }
 
+    /// Writes the game so far as a replay; `--load` resumes it.
+    fn save(&mut self) {
+        let text = Replay::from_world(&self.world, self.seed).to_text();
+        match std::fs::write(SAVE_FILE, text) {
+            Ok(()) => self.say(format!("Saved to {SAVE_FILE}")),
+            Err(e) => self.say(format!("Save failed: {e}")),
+        }
+    }
+
     fn say(&mut self, msg: impl Into<String>) {
         self.message = Some((msg.into(), 2.5));
     }
 
     fn issue(&mut self, cmd: Command) -> bool {
+        if let Some(net) = &mut self.net {
+            // Played by everyone at the next turn boundary; errors cannot be
+            // reported because the outcome is decided on both machines.
+            net.queue(cmd);
+            return true;
+        }
+        if self.replay.is_some() {
+            return false;
+        }
         match self.world.issue(self.me, cmd) {
             Ok(()) => true,
             Err(e) => {
@@ -741,13 +776,14 @@ impl Game {
                 self.selection.clear();
             }
         }
-        if is_key_pressed(KeyCode::P) {
+        if is_key_pressed(KeyCode::P) && self.net.is_none() {
             self.paused = !self.paused;
         }
-        if is_key_pressed(KeyCode::Equal) || is_key_pressed(KeyCode::KpAdd) {
+        let speed_ok = self.net.is_none();
+        if speed_ok && (is_key_pressed(KeyCode::Equal) || is_key_pressed(KeyCode::KpAdd)) {
             self.speed_idx = (self.speed_idx + 1).min(SPEEDS.len() - 1);
         }
-        if is_key_pressed(KeyCode::Minus) || is_key_pressed(KeyCode::KpSubtract) {
+        if speed_ok && (is_key_pressed(KeyCode::Minus) || is_key_pressed(KeyCode::KpSubtract)) {
             self.speed_idx = self.speed_idx.saturating_sub(1);
         }
         if is_key_pressed(KeyCode::Period) {
@@ -808,7 +844,22 @@ impl Game {
             self.acc += dt * self.speed();
             let mut steps = 0;
             while self.acc >= DT && steps < 16 {
-                self.ai.update(&mut self.world);
+                if let Some(net) = &mut self.net {
+                    if net.update(&mut self.world) == Step::Waiting {
+                        self.acc = self.acc.min(0.5);
+                        break;
+                    }
+                }
+                if let Some((rp, next)) = &mut self.replay {
+                    while *next < rp.entries.len() && rp.entries[*next].0 <= self.world.tick {
+                        let (_, p, cmd) = rp.entries[*next].clone();
+                        let _ = self.world.issue(p, cmd);
+                        *next += 1;
+                    }
+                }
+                if let Some(ai) = &mut self.ai {
+                    ai.update(&mut self.world);
+                }
                 if let Some(ai) = &mut self.autopilot {
                     ai.update(&mut self.world);
                 }
@@ -836,10 +887,34 @@ impl Game {
                 self.message = None;
             }
         }
-        if self.world.winner.is_some() && is_key_pressed(KeyCode::Enter) {
+        if let Some(net) = &self.net {
+            if !net.connected {
+                self.message = Some(("Connection lost".into(), 1.0));
+            } else if let Some(t) = net.desync {
+                self.message = Some((format!("Out of sync at tick {t}"), 1.0));
+            }
+        }
+        if is_key_pressed(KeyCode::F5) && self.net.is_none() && self.replay.is_none() {
+            self.save();
+        }
+        if self.world.winner.is_some()
+            && self.net.is_none()
+            && self.replay.is_none()
+            && is_key_pressed(KeyCode::Enter)
+        {
             *self = Game::new(self.seed.wrapping_add(1), self.autopilot.is_some());
         }
     }
+}
+
+/// A game for one side of a lockstep match; the opponent is a person.
+fn net_game(session: Session) -> Game {
+    let me = session.local;
+    let seed = session.seed;
+    let world = mapgen::skirmish(seed, mapgen::DEFAULT_SIZE, realms_net::NAMES);
+    let mut g = Game::from_world(world, seed, me, false);
+    g.net = Some(session);
+    g
 }
 
 fn window_conf() -> Conf {
@@ -861,7 +936,81 @@ async fn main() {
         .find_map(|a| a.parse().ok())
         .unwrap_or_else(|| macroquad::miniquad::date::now() as u64);
     let spectate = args.iter().any(|a| a == "--spectate");
-    let mut game = Game::new(seed, spectate);
+    let value = |flag: &str| {
+        args.iter()
+            .position(|a| a == flag)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
+    let read_replay = |path: &str| {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| Replay::from_text(&t))
+            .unwrap_or_else(|| {
+                eprintln!("cannot read replay {path}");
+                std::process::exit(1)
+            })
+    };
+    let mut game = if let Some(port) = args.iter().position(|a| a == "--host").map(|i| {
+        args.get(i + 1)
+            .and_then(|s| s.parse::<u16>().ok())
+            .unwrap_or(7777)
+    }) {
+        // Wait for the guest while keeping the window alive.
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(Session::host(("0.0.0.0", port), seed));
+        });
+        let session = loop {
+            clear_background(Color::new(0.05, 0.06, 0.05, 1.0));
+            draw_text(
+                format!("Waiting for an opponent on port {port} ..."),
+                40.0,
+                80.0,
+                32.0,
+                WHITE,
+            );
+            if let Ok(r) = rx.try_recv() {
+                break r;
+            }
+            next_frame().await;
+        };
+        match session {
+            Ok(s) => net_game(s),
+            Err(e) => {
+                eprintln!("hosting failed: {e}");
+                return;
+            }
+        }
+    } else if let Some(addr) = value("--join") {
+        match Session::join(addr.as_str()) {
+            Ok(s) => net_game(s),
+            Err(e) => {
+                eprintln!("cannot join {addr}: {e}");
+                return;
+            }
+        }
+    } else if let Some(path) = value("--load") {
+        let rp = read_replay(&path);
+        let mut world = rp.play_to(rp.ticks);
+        world.log = Some(rp.entries.clone());
+        let mut g = Game::from_world(world, rp.seed, 0, false);
+        g.ai = Some(AiController::new(1));
+        g
+    } else if let Some(path) = value("--replay") {
+        let rp = read_replay(&path);
+        let world = mapgen::skirmish(
+            rp.seed,
+            rp.size,
+            [rp.names[0].as_str(), rp.names[1].as_str()],
+        );
+        let mut g = Game::from_world(world, rp.seed, 0, false);
+        g.reveal_all = true;
+        g.replay = Some((rp, 0));
+        g
+    } else {
+        Game::new(seed, spectate)
+    };
     if args.iter().any(|a| a == "--nofog") {
         game.reveal_all = true;
     }
