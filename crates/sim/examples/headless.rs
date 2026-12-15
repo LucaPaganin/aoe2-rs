@@ -37,10 +37,11 @@ fn main() {
                         .count()
                 };
                 println!(
-                    "{:>5}: F{:>5} W{:>5} G{:>5} S{:>5} | pop {:>3}/{:<3} | wrk {:>2} sol {:>2} arc {:>2} | TH {} H {} B {} camps {}",
-                    p.name, p.stock.food, p.stock.wood, p.stock.gold, p.stock.stone,
+                    "{:>5}: {:<5} F{:>5} W{:>5} G{:>5} S{:>5} | pop {:>3}/{:<3} | wrk {:>2} sol {:>2} pik {:>2} arc {:>2} rid {:>2} ram {:>2} | techs {:>2} | TH {} H {} B {} camps {}",
+                    p.name, p.age.name(), p.stock.food, p.stock.wood, p.stock.gold, p.stock.stone,
                     world.pop_used(p.id), world.pop_cap(p.id),
-                    count_u(UnitKind::Worker), count_u(UnitKind::Soldier), count_u(UnitKind::Archer),
+                    count_u(UnitKind::Worker), count_u(UnitKind::Soldier), count_u(UnitKind::Pikeman), count_u(UnitKind::Archer),
+                    count_u(UnitKind::Rider), count_u(UnitKind::Ram), p.techs.len(),
                     count_b(BuildingKind::TownHall), count_b(BuildingKind::House), count_b(BuildingKind::Barracks),
                     count_b(BuildingKind::LumberCamp) + count_b(BuildingKind::MiningCamp) + count_b(BuildingKind::Mill),
                 );

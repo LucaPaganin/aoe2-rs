@@ -1,6 +1,8 @@
 //! Static game data: resources, units, buildings and resource nodes.
 //! Balance numbers live here so they are easy to tweak in one place.
 
+use crate::tech::Age;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ResourceKind {
     Food,
@@ -11,6 +13,15 @@ pub enum ResourceKind {
 
 impl ResourceKind {
     pub const ALL: [ResourceKind; 4] = [Self::Food, Self::Wood, Self::Gold, Self::Stone];
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::Food => 0,
+            Self::Wood => 1,
+            Self::Gold => 2,
+            Self::Stone => 3,
+        }
+    }
 
     pub fn name(self) -> &'static str {
         match self {
@@ -96,21 +107,66 @@ impl Stock {
     }
 }
 
+/// Broad unit category: the target of bonus damage and of class-wide upgrades.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum UnitClass {
+    Worker,
+    Infantry,
+    Archer,
+    Cavalry,
+    Siege,
+}
+
+impl UnitClass {
+    pub const COUNT: usize = 5;
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Worker => "Worker",
+            Self::Infantry => "Infantry",
+            Self::Archer => "Archer",
+            Self::Cavalry => "Cavalry",
+            Self::Siege => "Siege",
+        }
+    }
+}
+
+/// Which armor value reduces the damage of an attack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttackType {
+    Melee,
+    Pierce,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum UnitKind {
     Worker,
     Soldier,
+    Pikeman,
     Archer,
+    Rider,
+    Ram,
 }
 
 pub struct UnitStats {
     pub name: &'static str,
+    pub class: UnitClass,
     pub hp: f32,
     /// Tiles per second.
     pub speed: f32,
+    /// Damage dealt to units (before armor).
     pub attack: f32,
+    pub attack_type: AttackType,
+    /// Extra damage against units of a class.
+    pub bonus: &'static [(UnitClass, f32)],
     /// Damage dealt to buildings.
     pub building_attack: f32,
+    pub armor_melee: f32,
+    pub armor_pierce: f32,
     /// Attack range in tiles (Chebyshev); 1 = melee.
     pub range: i32,
     /// Seconds between attacks.
@@ -126,10 +182,15 @@ pub struct UnitStats {
 
 const WORKER: UnitStats = UnitStats {
     name: "Worker",
+    class: UnitClass::Worker,
     hp: 25.0,
     speed: 1.8,
     attack: 3.0,
+    attack_type: AttackType::Melee,
+    bonus: &[],
     building_attack: 1.0,
+    armor_melee: 0.0,
+    armor_pierce: 0.0,
     range: 1,
     cooldown: 1.5,
     sight: 5.0,
@@ -139,10 +200,15 @@ const WORKER: UnitStats = UnitStats {
 };
 const SOLDIER: UnitStats = UnitStats {
     name: "Soldier",
+    class: UnitClass::Infantry,
     hp: 50.0,
     speed: 1.6,
     attack: 7.0,
+    attack_type: AttackType::Melee,
+    bonus: &[],
     building_attack: 4.0,
+    armor_melee: 1.0,
+    armor_pierce: 1.0,
     range: 1,
     cooldown: 1.5,
     sight: 6.0,
@@ -150,12 +216,35 @@ const SOLDIER: UnitStats = UnitStats {
     cost: Stock::new(60, 0, 20, 0),
     train_time: 10.0,
 };
+const PIKEMAN: UnitStats = UnitStats {
+    name: "Pikeman",
+    class: UnitClass::Infantry,
+    hp: 45.0,
+    speed: 1.6,
+    attack: 3.0,
+    attack_type: AttackType::Melee,
+    bonus: &[(UnitClass::Cavalry, 9.0)],
+    building_attack: 2.0,
+    armor_melee: 0.0,
+    armor_pierce: 2.0,
+    range: 1,
+    cooldown: 1.6,
+    sight: 6.0,
+    radius: 0.30,
+    cost: Stock::new(40, 25, 0, 0),
+    train_time: 9.0,
+};
 const ARCHER: UnitStats = UnitStats {
     name: "Archer",
+    class: UnitClass::Archer,
     hp: 30.0,
     speed: 1.7,
     attack: 5.0,
+    attack_type: AttackType::Pierce,
+    bonus: &[],
     building_attack: 1.0,
+    armor_melee: 0.0,
+    armor_pierce: 0.0,
     range: 4,
     cooldown: 1.8,
     sight: 7.0,
@@ -163,17 +252,80 @@ const ARCHER: UnitStats = UnitStats {
     cost: Stock::new(0, 25, 45, 0),
     train_time: 12.0,
 };
+const RIDER: UnitStats = UnitStats {
+    name: "Rider",
+    class: UnitClass::Cavalry,
+    hp: 70.0,
+    speed: 2.6,
+    attack: 8.0,
+    attack_type: AttackType::Melee,
+    bonus: &[(UnitClass::Archer, 6.0)],
+    building_attack: 3.0,
+    armor_melee: 1.0,
+    armor_pierce: 2.0,
+    range: 1,
+    cooldown: 1.6,
+    sight: 7.0,
+    radius: 0.34,
+    cost: Stock::new(70, 0, 50, 0),
+    train_time: 14.0,
+};
+const RAM: UnitStats = UnitStats {
+    name: "Ram",
+    class: UnitClass::Siege,
+    hp: 160.0,
+    speed: 1.1,
+    attack: 2.0,
+    attack_type: AttackType::Melee,
+    bonus: &[],
+    building_attack: 40.0,
+    armor_melee: 1.0,
+    armor_pierce: 8.0,
+    range: 1,
+    cooldown: 3.0,
+    sight: 4.0,
+    radius: 0.42,
+    cost: Stock::new(0, 160, 70, 0),
+    train_time: 20.0,
+};
 
 impl UnitKind {
+    pub const ALL: [UnitKind; 6] = [
+        Self::Worker,
+        Self::Soldier,
+        Self::Pikeman,
+        Self::Archer,
+        Self::Rider,
+        Self::Ram,
+    ];
+
     pub fn stats(self) -> &'static UnitStats {
         match self {
             Self::Worker => &WORKER,
             Self::Soldier => &SOLDIER,
+            Self::Pikeman => &PIKEMAN,
             Self::Archer => &ARCHER,
+            Self::Rider => &RIDER,
+            Self::Ram => &RAM,
         }
     }
+
     pub fn is_military(self) -> bool {
         !matches!(self, Self::Worker)
+    }
+
+    /// Rams only go after buildings on their own.
+    pub fn buildings_only(self) -> bool {
+        matches!(self, Self::Ram)
+    }
+
+    /// Age that must have been reached to train this unit.
+    pub fn age(self) -> Age {
+        match self {
+            Self::Worker | Self::Soldier => Age::Dawn,
+            Self::Pikeman | Self::Archer | Self::Rider => Age::Iron,
+            Self::Ram => Age::Crown,
+        }
     }
 }
 
@@ -186,6 +338,9 @@ pub enum BuildingKind {
     Mill,
     MiningCamp,
     Farm,
+    Smithy,
+    Stable,
+    SiegeWorkshop,
 }
 
 /// Food a farm yields before it is exhausted.
@@ -209,13 +364,14 @@ impl BuildingKind {
     pub fn sight(self) -> f32 {
         match self {
             Self::TownHall => 10.0,
-            Self::Barracks => 7.0,
+            Self::Barracks | Self::Stable | Self::SiegeWorkshop => 7.0,
+            Self::Smithy => 6.0,
             Self::House | Self::Mill | Self::LumberCamp | Self::MiningCamp => 5.0,
             Self::Farm => 4.0,
         }
     }
 
-    pub const ALL: [BuildingKind; 7] = [
+    pub const ALL: [BuildingKind; 10] = [
         Self::House,
         Self::Farm,
         Self::Barracks,
@@ -223,7 +379,19 @@ impl BuildingKind {
         Self::Mill,
         Self::MiningCamp,
         Self::TownHall,
+        Self::Smithy,
+        Self::Stable,
+        Self::SiegeWorkshop,
     ];
+
+    /// Age that must have been reached to build this.
+    pub fn age(self) -> Age {
+        match self {
+            Self::Smithy | Self::Stable => Age::Iron,
+            Self::SiegeWorkshop => Age::Crown,
+            _ => Age::Dawn,
+        }
+    }
 
     pub fn stats(self) -> &'static BuildingStats {
         match self {
@@ -234,6 +402,9 @@ impl BuildingKind {
             Self::Mill => &MILL,
             Self::MiningCamp => &MINING_CAMP,
             Self::Farm => &FARM,
+            Self::Smithy => &SMITHY,
+            Self::Stable => &STABLE,
+            Self::SiegeWorkshop => &SIEGE_WORKSHOP,
         }
     }
 }
@@ -268,7 +439,7 @@ static BARRACKS: BuildingStats = BuildingStats {
     build_time: 25.0,
     pop_provided: 0,
     dropoff: &[],
-    trains: &[UnitKind::Soldier, UnitKind::Archer],
+    trains: &[UnitKind::Soldier, UnitKind::Pikeman, UnitKind::Archer],
 };
 
 static LUMBER_CAMP: BuildingStats = BuildingStats {
@@ -302,6 +473,39 @@ static MINING_CAMP: BuildingStats = BuildingStats {
     pop_provided: 0,
     dropoff: &[ResourceKind::Gold, ResourceKind::Stone],
     trains: &[],
+};
+
+static SMITHY: BuildingStats = BuildingStats {
+    name: "Smithy",
+    size: 2,
+    hp: 700.0,
+    cost: Stock::new(0, 150, 0, 50),
+    build_time: 25.0,
+    pop_provided: 0,
+    dropoff: &[],
+    trains: &[],
+};
+
+static STABLE: BuildingStats = BuildingStats {
+    name: "Stable",
+    size: 3,
+    hp: 900.0,
+    cost: Stock::new(0, 175, 0, 0),
+    build_time: 25.0,
+    pop_provided: 0,
+    dropoff: &[],
+    trains: &[UnitKind::Rider],
+};
+
+static SIEGE_WORKSHOP: BuildingStats = BuildingStats {
+    name: "Siege Workshop",
+    size: 3,
+    hp: 1000.0,
+    cost: Stock::new(0, 200, 0, 100),
+    build_time: 30.0,
+    pop_provided: 0,
+    dropoff: &[],
+    trains: &[UnitKind::Ram],
 };
 
 static FARM: BuildingStats = BuildingStats {

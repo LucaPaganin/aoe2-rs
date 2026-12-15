@@ -1,11 +1,12 @@
 //! The game world: entities, players, orders and the fixed-step update.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use crate::data::{BuildingKind, NodeKind, ResourceKind, Stock, UnitKind, FARM_FOOD};
+use crate::data::{AttackType, BuildingKind, NodeKind, ResourceKind, Stock, UnitKind, FARM_FOOD};
 use crate::map::Map;
 use crate::math::{Rect, TilePos, Vec2};
 use crate::path::find_path;
+use crate::tech::{Age, Modifiers, Research, Tech};
 use crate::vision::Vision;
 use crate::EntityId;
 
@@ -33,6 +34,11 @@ pub struct Player {
     pub name: String,
     pub stock: Stock,
     pub defeated: bool,
+    pub age: Age,
+    /// Technologies researched so far.
+    pub techs: BTreeSet<Tech>,
+    /// Combined effect of `techs`, kept in sync when research finishes.
+    pub mods: Modifiers,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +98,8 @@ pub struct Entity {
     pub queue: VecDeque<UnitKind>,
     pub train_timer: f32,
     pub rally: Option<Vec2>,
+    /// Research in progress (at most one per building) and its elapsed seconds.
+    pub research: Option<(Research, f32)>,
     /// Remaining resources in a node.
     pub amount: f32,
 }
@@ -115,6 +123,7 @@ impl Entity {
             queue: VecDeque::new(),
             train_timer: 0.0,
             rally: None,
+            research: None,
             amount: 0.0,
         }
     }
@@ -185,6 +194,14 @@ pub struct Effect {
 /// Everything a player (human or AI) can ask the simulation to do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
+    /// Start a technology or the next age at a completed building.
+    Research {
+        building: EntityId,
+        research: Research,
+    },
+    CancelResearch {
+        building: EntityId,
+    },
     Move {
         units: Vec<EntityId>,
         target: Vec2,
@@ -235,6 +252,11 @@ pub enum CommandError {
     InvalidPlacement,
     NotEnoughResources,
     QueueFull,
+    /// The age, building or technology prerequisites are not met.
+    RequirementsNotMet,
+    AlreadyResearched,
+    /// The building (or another one) is already researching this.
+    Busy,
 }
 
 enum Approach {
@@ -265,6 +287,9 @@ impl World {
                 name: n.to_string(),
                 stock: start_stock,
                 defeated: false,
+                age: Age::Dawn,
+                techs: BTreeSet::new(),
+                mods: Modifiers::default(),
             })
             .collect();
         let vision = (0..player_names.len())
@@ -442,9 +467,24 @@ impl World {
         pos: Vec2,
         radius: f32,
     ) -> Option<EntityId> {
+        self.find_enemy_near_filtered(owner, pos, radius, false)
+    }
+
+    /// Like [`find_enemy_near`](Self::find_enemy_near); with `buildings_only`
+    /// units are ignored (used by siege engines).
+    pub fn find_enemy_near_filtered(
+        &self,
+        owner: Option<PlayerId>,
+        pos: Vec2,
+        radius: f32,
+        buildings_only: bool,
+    ) -> Option<EntityId> {
         let mut best: Option<(bool, f32, EntityId)> = None;
         for e in self.entities.values() {
             if !e.alive() || !self.is_enemy(owner, e) {
+                continue;
+            }
+            if buildings_only && e.building_kind().is_none() {
                 continue;
             }
             let d = e.footprint().dist_to_point(pos);
@@ -689,6 +729,9 @@ impl World {
                 if units.is_empty() {
                     return Err(CommandError::NoValidUnits);
                 }
+                if self.players[player as usize].age < kind.age() {
+                    return Err(CommandError::RequirementsNotMet);
+                }
                 if !self.can_place_for(player, kind, tile) {
                     return Err(CommandError::InvalidPlacement);
                 }
@@ -724,6 +767,63 @@ impl World {
                         .set_order(Order::Build { site });
                 }
             }
+            Command::Research { building, research } => {
+                let p = player as usize;
+                let b = self
+                    .entities
+                    .get(&building)
+                    .filter(|b| b.owner == Some(player) && b.is_complete() && b.alive())
+                    .ok_or(CommandError::InvalidTarget)?;
+                let kind = b.building_kind().ok_or(CommandError::InvalidTarget)?;
+                if kind != research.building() {
+                    return Err(CommandError::InvalidTarget);
+                }
+                if b.research.is_some() {
+                    return Err(CommandError::Busy);
+                }
+                match research {
+                    Research::Tech(t) => {
+                        let info = t.info();
+                        if self.players[p].techs.contains(&t) {
+                            return Err(CommandError::AlreadyResearched);
+                        }
+                        let prerequisite_missing = info
+                            .requires
+                            .is_some_and(|r| !self.players[p].techs.contains(&r));
+                        if self.players[p].age < info.age || prerequisite_missing {
+                            return Err(CommandError::RequirementsNotMet);
+                        }
+                    }
+                    Research::Age(a) => {
+                        let current = self.players[p].age;
+                        if a <= current {
+                            return Err(CommandError::AlreadyResearched);
+                        }
+                        if current.next() != Some(a) || !self.can_advance(player, a) {
+                            return Err(CommandError::RequirementsNotMet);
+                        }
+                    }
+                }
+                let duplicate = self.entities.values().any(|o| {
+                    o.owner == Some(player) && o.research.is_some_and(|(r, _)| r == research)
+                });
+                if duplicate {
+                    return Err(CommandError::Busy);
+                }
+                if !self.players[p].stock.pay(&research.cost()) {
+                    return Err(CommandError::NotEnoughResources);
+                }
+                self.entities.get_mut(&building).unwrap().research = Some((research, 0.0));
+            }
+            Command::CancelResearch { building } => {
+                let b = self
+                    .entities
+                    .get_mut(&building)
+                    .filter(|b| b.owner == Some(player))
+                    .ok_or(CommandError::InvalidTarget)?;
+                let (research, _) = b.research.take().ok_or(CommandError::InvalidTarget)?;
+                self.players[player as usize].stock.refund(&research.cost());
+            }
             Command::Train { building, unit } => {
                 let b = self
                     .entities
@@ -733,6 +833,9 @@ impl World {
                 let kind = b.building_kind().ok_or(CommandError::InvalidTarget)?;
                 if !kind.stats().trains.contains(&unit) {
                     return Err(CommandError::InvalidTarget);
+                }
+                if self.players[player as usize].age < unit.age() {
+                    return Err(CommandError::RequirementsNotMet);
                 }
                 if b.queue.len() >= MAX_QUEUE {
                     return Err(CommandError::QueueFull);
@@ -961,6 +1064,68 @@ impl World {
         }
     }
 
+    fn finish_research(&mut self, owner: PlayerId, research: Research) {
+        let player = &mut self.players[owner as usize];
+        match research {
+            Research::Age(age) => player.age = age,
+            Research::Tech(tech) => {
+                player.techs.insert(tech);
+                player.mods = Modifiers::from_techs(&player.techs);
+            }
+        }
+    }
+
+    /// Whether `player` has the buildings needed to advance into `age`.
+    pub fn can_advance(&self, player: PlayerId, age: Age) -> bool {
+        let owns = |k: BuildingKind| {
+            self.entities.values().any(|e| {
+                e.owner == Some(player)
+                    && e.building_kind() == Some(k)
+                    && e.is_complete()
+                    && e.alive()
+            })
+        };
+        match age {
+            Age::Dawn => false,
+            Age::Iron => {
+                [
+                    BuildingKind::House,
+                    BuildingKind::Mill,
+                    BuildingKind::LumberCamp,
+                    BuildingKind::MiningCamp,
+                    BuildingKind::Barracks,
+                ]
+                .iter()
+                .filter(|&&k| owns(k))
+                .count()
+                    >= 2
+            }
+            Age::Crown => owns(BuildingKind::Smithy) && owns(BuildingKind::Stable),
+        }
+    }
+
+    /// Attack range of a unit of `owner`, including researched upgrades.
+    pub fn unit_range(&self, owner: PlayerId, kind: UnitKind) -> i32 {
+        let st = kind.stats();
+        st.range + self.players[owner as usize].mods.range_bonus(st.class)
+    }
+
+    /// Damage per hit against units, before the target's armor.
+    pub fn unit_attack(&self, owner: PlayerId, kind: UnitKind) -> f32 {
+        let st = kind.stats();
+        st.attack + self.players[owner as usize].mods.attack_bonus(st.class)
+    }
+
+    /// `(melee, pierce)` armor of a unit of `owner`, including upgrades.
+    pub fn unit_armor(&self, owner: PlayerId, kind: UnitKind) -> (f32, f32) {
+        let st = kind.stats();
+        let m = &self.players[owner as usize].mods;
+        (
+            st.armor_melee + m.melee_armor_bonus(st.class),
+            st.armor_pierce + m.pierce_armor_bonus(st.class),
+        )
+    }
+
     fn update_defeat(&mut self) {
         for p in 0..self.players.len() {
             if self.players[p].defeated {
@@ -986,10 +1151,22 @@ impl World {
     }
 
     fn update_building(&mut self, e: &mut Entity) {
-        if !e.is_complete() || e.queue.is_empty() {
+        if !e.is_complete() {
             return;
         }
         let owner = e.owner.expect("buildings have owners");
+        if let Some((research, elapsed)) = e.research {
+            let elapsed = elapsed + DT;
+            if elapsed >= research.time() {
+                e.research = None;
+                self.finish_research(owner, research);
+            } else {
+                e.research = Some((research, elapsed));
+            }
+        }
+        if e.queue.is_empty() {
+            return;
+        }
         // `e` is temporarily out of `entities` while it updates, so add its own
         // population room back in.
         let own_room = e.building_kind().map_or(0, |k| k.stats().pop_provided);
@@ -1034,7 +1211,12 @@ impl World {
         match e.order {
             Order::Idle => {
                 if kind.is_military() {
-                    if let Some(t) = self.find_enemy_near(e.owner, e.pos, st.sight) {
+                    if let Some(t) = self.find_enemy_near_filtered(
+                        e.owner,
+                        e.pos,
+                        st.sight,
+                        kind.buildings_only(),
+                    ) {
                         e.set_order(Order::Attack {
                             target: t,
                             resume: None,
@@ -1049,7 +1231,9 @@ impl World {
                 }
             }
             Order::AttackMove { target } => {
-                if let Some(t) = self.find_enemy_near(e.owner, e.pos, st.sight) {
+                if let Some(t) =
+                    self.find_enemy_near_filtered(e.owner, e.pos, st.sight, kind.buildings_only())
+                {
                     e.set_order(Order::Attack {
                         target: t,
                         resume: Some(target),
@@ -1123,28 +1307,56 @@ impl World {
         resume: Option<Vec2>,
     ) {
         let st = kind.stats();
+        let (attack_bonus, range_bonus) = e.owner.map_or((0.0, 0), |o| {
+            let m = &self.players[o as usize].mods;
+            (m.attack_bonus(st.class), m.range_bonus(st.class))
+        });
+        let range = st.range + range_bonus;
+        // Target footprint, position, and for units the class and the armor
+        // that applies to this attack (base armor plus researched upgrades).
         let target_info = self
             .entities
             .get(&target)
             .filter(|t| t.alive() && self.is_enemy(e.owner, t))
-            .map(|t| (t.footprint(), t.pos, t.building_kind().is_some()));
-        let Some((rect, tpos, is_building)) = target_info else {
+            .map(|t| {
+                let unit = t.unit_kind().map(|tk| {
+                    let ts = tk.stats();
+                    let tm = t.owner.map(|o| &self.players[o as usize].mods);
+                    let armor = match st.attack_type {
+                        AttackType::Melee => {
+                            ts.armor_melee + tm.map_or(0.0, |m| m.melee_armor_bonus(ts.class))
+                        }
+                        AttackType::Pierce => {
+                            ts.armor_pierce + tm.map_or(0.0, |m| m.pierce_armor_bonus(ts.class))
+                        }
+                    };
+                    (ts.class, armor)
+                });
+                (t.footprint(), t.pos, unit)
+            });
+        let Some((rect, tpos, unit_target)) = target_info else {
             e.set_order(resume.map_or(Order::Idle, |p| Order::AttackMove { target: p }));
             return;
         };
-        match self.approach(e, rect, st.range, st.speed) {
+        match self.approach(e, rect, range, st.speed) {
             Approach::Arrived => {
                 if e.cooldown <= 0.0 {
-                    let dmg = if is_building {
-                        st.building_attack
-                    } else {
-                        st.attack
+                    let dmg = match unit_target {
+                        None => st.building_attack,
+                        Some((class, armor)) => {
+                            let bonus = st
+                                .bonus
+                                .iter()
+                                .find(|(c, _)| *c == class)
+                                .map_or(0.0, |(_, b)| *b);
+                            (st.attack + attack_bonus + bonus - armor).max(1.0)
+                        }
                     };
                     e.cooldown = st.cooldown;
                     self.effects.push(Effect {
                         from: e.pos,
                         to: tpos,
-                        ranged: st.range > 1,
+                        ranged: range > 1,
                         ttl: 0.25,
                     });
                     if let Some(t) = self.entities.get_mut(&target) {
@@ -1181,7 +1393,8 @@ impl World {
             _ => 0.0,
         };
 
-        if returning || carried >= CARRY_CAPACITY {
+        let capacity = CARRY_CAPACITY + self.players[owner as usize].mods.carry;
+        if returning || carried >= capacity {
             let Some(drop) = self.nearest_dropoff(owner, e.pos, resource) else {
                 e.set_order(Order::Idle);
                 return;
@@ -1250,16 +1463,18 @@ impl World {
         match self.approach(e, rect, 1, speed) {
             Approach::Arrived => {
                 let n = self.entities.get_mut(&node).unwrap();
-                let take = (resource.gather_rate() * DT)
-                    .min(n.amount)
-                    .min(CARRY_CAPACITY - carried);
+                let rate = resource.gather_rate()
+                    * self.players[owner as usize]
+                        .mods
+                        .gather_multiplier(resource);
+                let take = (rate * DT).min(n.amount).min(capacity - carried);
                 n.amount -= take;
                 if n.amount <= 0.0 && n.building_kind() == Some(BuildingKind::Farm) {
                     n.hp = 0.0; // exhausted farms disappear
                 }
                 let now = carried + take;
                 e.carrying = Some((resource, now));
-                if now >= CARRY_CAPACITY - 1e-3 {
+                if now >= capacity - 1e-3 {
                     e.order = Order::Gather {
                         node,
                         resource,
@@ -1739,5 +1954,281 @@ mod tests {
             "wood = {}",
             w.players[0].stock.wood
         );
+    }
+
+    // ------------------------------------------------------------------
+    // Ages, technologies and combat modifiers
+    // ------------------------------------------------------------------
+
+    fn rich(w: &mut World, player: PlayerId) {
+        w.players[player as usize].stock = Stock::new(5000, 5000, 5000, 5000);
+    }
+
+    fn complete(w: &mut World, kind: BuildingKind, x: i32, y: i32) -> EntityId {
+        w.spawn_building(0, kind, TilePos::new(x, y), true).unwrap()
+    }
+
+    #[test]
+    fn units_and_buildings_are_age_gated() {
+        let mut w = world();
+        rich(&mut w, 0);
+        let barracks = complete(&mut w, BuildingKind::Barracks, 5, 5);
+        let worker = w.spawn_unit(0, UnitKind::Worker, Vec2::new(12.5, 12.5));
+        assert_eq!(
+            w.issue(
+                0,
+                Command::Train {
+                    building: barracks,
+                    unit: UnitKind::Pikeman
+                }
+            ),
+            Err(CommandError::RequirementsNotMet)
+        );
+        assert!(w
+            .issue(
+                0,
+                Command::Train {
+                    building: barracks,
+                    unit: UnitKind::Soldier
+                }
+            )
+            .is_ok());
+        assert_eq!(
+            w.issue(
+                0,
+                Command::Build {
+                    units: vec![worker],
+                    kind: BuildingKind::Smithy,
+                    tile: TilePos::new(20, 20)
+                }
+            ),
+            Err(CommandError::RequirementsNotMet)
+        );
+        w.players[0].age = Age::Iron;
+        assert!(w
+            .issue(
+                0,
+                Command::Train {
+                    building: barracks,
+                    unit: UnitKind::Pikeman
+                }
+            )
+            .is_ok());
+    }
+
+    #[test]
+    fn advancing_an_age_needs_buildings_and_resources() {
+        let mut w = world();
+        let th = complete(&mut w, BuildingKind::TownHall, 5, 5);
+        let advance = Command::Research {
+            building: th,
+            research: Research::Age(Age::Iron),
+        };
+        w.players[0].stock = Stock::new(1000, 1000, 1000, 1000);
+        // Only the Town Hall so far: not enough different buildings.
+        assert_eq!(
+            w.issue(0, advance.clone()),
+            Err(CommandError::RequirementsNotMet)
+        );
+        complete(&mut w, BuildingKind::House, 12, 5);
+        complete(&mut w, BuildingKind::Mill, 15, 5);
+        w.players[0].stock = Stock::new(100, 0, 0, 0);
+        assert_eq!(
+            w.issue(0, advance.clone()),
+            Err(CommandError::NotEnoughResources)
+        );
+        w.players[0].stock = Stock::new(1000, 0, 1000, 0);
+        assert!(w.issue(0, advance.clone()).is_ok());
+        assert_eq!(w.players[0].stock.food, 600);
+        // Busy, and cannot skip ahead.
+        assert_eq!(w.issue(0, advance), Err(CommandError::Busy));
+        assert_eq!(
+            w.issue(
+                0,
+                Command::Research {
+                    building: th,
+                    research: Research::Age(Age::Crown)
+                }
+            ),
+            Err(CommandError::Busy)
+        );
+        run(&mut w, 39.0);
+        assert_eq!(w.players[0].age, Age::Dawn);
+        run(&mut w, 2.0);
+        assert_eq!(w.players[0].age, Age::Iron);
+        assert!(w.entities[&th].research.is_none());
+        // Already there.
+        assert_eq!(
+            w.issue(
+                0,
+                Command::Research {
+                    building: th,
+                    research: Research::Age(Age::Iron)
+                }
+            ),
+            Err(CommandError::AlreadyResearched)
+        );
+    }
+
+    #[test]
+    fn crown_age_needs_smithy_and_stable() {
+        let mut w = world();
+        let th = complete(&mut w, BuildingKind::TownHall, 5, 5);
+        rich(&mut w, 0);
+        w.players[0].age = Age::Iron;
+        let advance = Command::Research {
+            building: th,
+            research: Research::Age(Age::Crown),
+        };
+        complete(&mut w, BuildingKind::Smithy, 12, 5);
+        assert_eq!(
+            w.issue(0, advance.clone()),
+            Err(CommandError::RequirementsNotMet)
+        );
+        complete(&mut w, BuildingKind::Stable, 16, 5);
+        assert!(w.issue(0, advance).is_ok());
+    }
+
+    #[test]
+    fn tech_research_applies_modifiers_and_respects_prerequisites() {
+        let mut w = world();
+        rich(&mut w, 0);
+        let camp = complete(&mut w, BuildingKind::LumberCamp, 5, 5);
+        let research = |t| Command::Research {
+            building: camp,
+            research: Research::Tech(t),
+        };
+        // BowSaw needs the Iron Age and Iron Axes first.
+        assert_eq!(
+            w.issue(0, research(Tech::BowSaw)),
+            Err(CommandError::RequirementsNotMet)
+        );
+        // A tech from another building cannot be researched here.
+        assert_eq!(
+            w.issue(0, research(Tech::Plough)),
+            Err(CommandError::InvalidTarget)
+        );
+        assert!(w.issue(0, research(Tech::IronAxes)).is_ok());
+        assert_eq!(w.players[0].stock.food, 4900);
+        // Cancelling refunds everything.
+        w.issue(0, Command::CancelResearch { building: camp })
+            .unwrap();
+        assert_eq!(w.players[0].stock.food, 5000);
+        assert!(w.issue(0, research(Tech::IronAxes)).is_ok());
+        run(&mut w, 21.0);
+        assert!(w.players[0].techs.contains(&Tech::IronAxes));
+        assert!((w.players[0].mods.gather_multiplier(ResourceKind::Wood) - 1.2).abs() < 1e-5);
+        assert_eq!(
+            w.issue(0, research(Tech::IronAxes)),
+            Err(CommandError::AlreadyResearched)
+        );
+        w.players[0].age = Age::Iron;
+        assert!(w.issue(0, research(Tech::BowSaw)).is_ok());
+    }
+
+    #[test]
+    fn researched_wood_upgrade_speeds_up_gathering() {
+        let wood_after = |upgrade: bool| {
+            let mut w = world();
+            w.spawn_building(0, BuildingKind::TownHall, TilePos::new(5, 5), true)
+                .unwrap();
+            if upgrade {
+                w.players[0].techs.insert(Tech::IronAxes);
+                w.players[0].techs.insert(Tech::HandCart);
+                w.players[0].mods = Modifiers::from_techs(&w.players[0].techs);
+            }
+            let tree = w.spawn_node(NodeKind::Tree, TilePos::new(12, 6)).unwrap();
+            let worker = w.spawn_unit(0, UnitKind::Worker, Vec2::new(9.5, 6.5));
+            w.issue(
+                0,
+                Command::Gather {
+                    units: vec![worker],
+                    node: tree,
+                },
+            )
+            .unwrap();
+            run(&mut w, 60.0);
+            w.players[0].stock.wood
+        };
+        assert!(wood_after(true) > wood_after(false));
+    }
+
+    /// Damage one hit from `attacker` deals to `target` in an isolated duel.
+    fn one_hit(attacker: UnitKind, target: UnitKind, setup: impl Fn(&mut World)) -> f32 {
+        let mut w = bare_world();
+        setup(&mut w);
+        let a = w.spawn_unit(0, attacker, Vec2::new(10.5, 10.5));
+        let t = w.spawn_unit(1, target, Vec2::new(11.5, 10.5));
+        let before = w.entities[&t].hp;
+        w.issue(
+            0,
+            Command::Attack {
+                units: vec![a],
+                target: t,
+            },
+        )
+        .unwrap();
+        for _ in 0..3 {
+            w.step();
+        }
+        before - w.entities[&t].hp
+    }
+
+    #[test]
+    fn bonus_damage_and_armor_follow_the_counter_rules() {
+        let none = |_: &mut World| {};
+        // Pikemen are strong against cavalry, weak against infantry.
+        assert_eq!(
+            one_hit(UnitKind::Pikeman, UnitKind::Rider, none),
+            3.0 + 9.0 - 1.0
+        );
+        assert_eq!(
+            one_hit(UnitKind::Pikeman, UnitKind::Soldier, none),
+            3.0 - 1.0 + 0.0
+        );
+        // Riders trample archers.
+        assert_eq!(one_hit(UnitKind::Rider, UnitKind::Archer, none), 8.0 + 6.0);
+        // Archers (pierce) barely scratch rams but still do at least 1.
+        assert_eq!(one_hit(UnitKind::Archer, UnitKind::Ram, none), 1.0);
+        // Rams hit buildings hard but units softly.
+        assert_eq!(one_hit(UnitKind::Ram, UnitKind::Worker, none), 2.0);
+        // An upgrade on the attacker's side raises damage, on the defender's lowers it.
+        let forged = |w: &mut World| {
+            w.players[0].techs.insert(Tech::ForgedBlades);
+            w.players[0].mods = Modifiers::from_techs(&w.players[0].techs);
+        };
+        assert_eq!(one_hit(UnitKind::Soldier, UnitKind::Worker, forged), 8.0);
+        let chain = |w: &mut World| {
+            w.players[1].techs.insert(Tech::ChainMail);
+            w.players[1].mods = Modifiers::from_techs(&w.players[1].techs);
+        };
+        assert_eq!(one_hit(UnitKind::Soldier, UnitKind::Soldier, none), 6.0);
+        assert_eq!(one_hit(UnitKind::Soldier, UnitKind::Soldier, chain), 5.0);
+    }
+
+    #[test]
+    fn bracers_extend_archer_range_and_rams_only_seek_buildings() {
+        let mut w = bare_world();
+        assert_eq!(w.unit_range(0, UnitKind::Archer), 4);
+        w.players[0].techs.insert(Tech::Bracers);
+        w.players[0].mods = Modifiers::from_techs(&w.players[0].techs);
+        assert_eq!(w.unit_range(0, UnitKind::Archer), 5);
+        assert_eq!(w.unit_attack(0, UnitKind::Archer), 6.0);
+
+        // An idle ram ignores nearby soldiers but attacks a house.
+        let ram = w.spawn_unit(0, UnitKind::Ram, Vec2::new(10.5, 10.5));
+        let soldier = w.spawn_unit(1, UnitKind::Soldier, Vec2::new(12.5, 10.5));
+        w.spawn_unit(1, UnitKind::Soldier, Vec2::new(35.5, 35.5));
+        w.step();
+        assert_eq!(w.entities[&ram].order, Order::Idle);
+        let house = w
+            .spawn_building(1, BuildingKind::House, TilePos::new(11, 13), true)
+            .unwrap();
+        w.entities.get_mut(&soldier).unwrap().pos = Vec2::new(30.5, 30.5);
+        w.step();
+        assert!(matches!(
+            w.entities[&ram].order,
+            Order::Attack { target, .. } if target == house
+        ));
     }
 }

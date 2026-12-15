@@ -3,6 +3,7 @@
 
 use crate::data::{BuildingKind, ResourceKind, UnitKind};
 use crate::math::{Rect, TilePos, Vec2};
+use crate::tech::{Age, Research, Tech};
 use crate::world::{
     Command, Entity, Order, PlayerId, World, MAX_QUEUE, POP_LIMIT, TICKS_PER_SECOND,
 };
@@ -10,6 +11,26 @@ use crate::EntityId;
 
 const THINK_EVERY: u64 = (TICKS_PER_SECOND / 2) as u64;
 const MAX_WORKERS: usize = 22;
+
+/// Order in which the AI researches technologies. Economy first, then
+/// military upgrades once it has an army worth upgrading.
+const TECH_PRIORITY: [Tech; 15] = [
+    Tech::IronAxes,
+    Tech::Plough,
+    Tech::HandCart,
+    Tech::GoldPicks,
+    Tech::ForgedBlades,
+    Tech::LeatherVests,
+    Tech::BarbedArrows,
+    Tech::Wheelbarrow,
+    Tech::BowSaw,
+    Tech::CropRotation,
+    Tech::StonePicks,
+    Tech::ChainMail,
+    Tech::Bracers,
+    Tech::PlateMail,
+    Tech::HorseArmor,
+];
 
 pub struct AiController {
     pub player: PlayerId,
@@ -73,6 +94,39 @@ impl AiController {
         else {
             return cmds;
         };
+
+        let age = w.players[me as usize].age;
+        let researching = |r: Research| {
+            mine.iter()
+                .any(|e| e.research.is_some_and(|(cur, _)| cur == r))
+        };
+
+        // Ages: head for the next one once the economy is established, and
+        // stop spending on the army while saving for it.
+        let mut saving = false;
+        if let Some(next) = age.next() {
+            let ready = match next {
+                Age::Iron => workers.len() >= 14,
+                _ => workers.len() >= 18 && army.len() >= 6,
+            };
+            if ready && !researching(Research::Age(next)) && w.can_advance(me, next) {
+                let town_hall = mine.iter().find(|e| {
+                    e.building_kind() == Some(BuildingKind::TownHall)
+                        && e.is_complete()
+                        && e.research.is_none()
+                });
+                if let Some(th) = town_hall {
+                    if stock.pay(&next.cost()) {
+                        cmds.push(Command::Research {
+                            building: th.id,
+                            research: Research::Age(next),
+                        });
+                    } else {
+                        saving = true;
+                    }
+                }
+            }
+        }
 
         let mut busy: Vec<EntityId> = Vec::new();
         let take_builder = |busy: &mut Vec<EntityId>| -> Option<EntityId> {
@@ -167,6 +221,25 @@ impl AiController {
             );
         }
 
+        // Advanced buildings unlock with the ages.
+        if age >= Age::Iron && !saving && workers.len() >= 16 {
+            for (kind, min_workers) in [(BuildingKind::Smithy, 16), (BuildingKind::Stable, 18)] {
+                if count(kind) == 0 && workers.len() >= min_workers {
+                    try_build(kind, home, 1, &mut stock, &mut busy, &mut cmds);
+                }
+            }
+        }
+        if age >= Age::Crown && workers.len() >= 20 && count(BuildingKind::SiegeWorkshop) == 0 {
+            try_build(
+                BuildingKind::SiegeWorkshop,
+                home,
+                1,
+                &mut stock,
+                &mut busy,
+                &mut cmds,
+            );
+        }
+
         // Farms once wild food near home is gone.
         let wild_food_near = w
             .find_node_known(me, ResourceKind::Food, home, 18.0)
@@ -199,6 +272,37 @@ impl AiController {
             );
         }
 
+        // Technologies, from whichever building is free to research.
+        if !saving {
+            for b in mine
+                .iter()
+                .filter(|e| e.is_complete() && e.research.is_none() && e.building_kind().is_some())
+            {
+                let kind = b.building_kind().unwrap();
+                let techs = &w.players[me as usize].techs;
+                let pick = TECH_PRIORITY.iter().copied().find(|t| {
+                    let info = t.info();
+                    let military = info.building != BuildingKind::LumberCamp
+                        && info.building != BuildingKind::Mill
+                        && info.building != BuildingKind::MiningCamp;
+                    info.building == kind
+                        && !techs.contains(t)
+                        && age >= info.age
+                        && info.requires.is_none_or(|r| techs.contains(&r))
+                        && !researching(Research::Tech(*t))
+                        && (!military || army.len() >= 4)
+                });
+                if let Some(t) = pick {
+                    if stock.pay(&t.info().cost) {
+                        cmds.push(Command::Research {
+                            building: b.id,
+                            research: Research::Tech(t),
+                        });
+                    }
+                }
+            }
+        }
+
         // Training.
         for b in mine.iter().filter(|e| e.is_complete()) {
             match b.building_kind() {
@@ -212,17 +316,43 @@ impl AiController {
                         });
                     }
                 }
-                Some(BuildingKind::Barracks) if b.queue.len() < 2.min(MAX_QUEUE) => {
-                    let unit = if self.next_military % 3 == 2 {
-                        UnitKind::Archer
-                    } else {
+                Some(BuildingKind::Barracks) if !saving && b.queue.len() < 2.min(MAX_QUEUE) => {
+                    let unit = if age < Age::Iron {
                         UnitKind::Soldier
+                    } else {
+                        [
+                            UnitKind::Soldier,
+                            UnitKind::Pikeman,
+                            UnitKind::Archer,
+                            UnitKind::Archer,
+                            UnitKind::Soldier,
+                        ][self.next_military % 5]
                     };
                     if stock.pay(&unit.stats().cost) {
                         self.next_military += 1;
                         cmds.push(Command::Train {
                             building: b.id,
                             unit,
+                        });
+                    }
+                }
+                Some(BuildingKind::Stable) if !saving && b.queue.len() < 2.min(MAX_QUEUE) => {
+                    if stock.pay(&UnitKind::Rider.stats().cost) {
+                        cmds.push(Command::Train {
+                            building: b.id,
+                            unit: UnitKind::Rider,
+                        });
+                    }
+                }
+                Some(BuildingKind::SiegeWorkshop) if !saving && b.queue.is_empty() => {
+                    let rams = army
+                        .iter()
+                        .filter(|e| e.unit_kind() == Some(UnitKind::Ram))
+                        .count();
+                    if rams < 3 && stock.pay(&UnitKind::Ram.stats().cost) {
+                        cmds.push(Command::Train {
+                            building: b.id,
+                            unit: UnitKind::Ram,
                         });
                     }
                 }

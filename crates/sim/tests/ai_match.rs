@@ -30,8 +30,13 @@ fn ai_vs_ai_develops_economy_and_army() {
                     };
                     let i = p as usize;
                     max_workers[i] = max_workers[i].max(units(UnitKind::Worker));
-                    max_army[i] =
-                        max_army[i].max(units(UnitKind::Soldier) + units(UnitKind::Archer));
+                    max_army[i] = max_army[i].max(
+                        UnitKind::ALL
+                            .iter()
+                            .filter(|k| k.is_military())
+                            .map(|&k| units(k))
+                            .sum::<usize>(),
+                    );
                     had_barracks[i] |= world.entities.values().any(|e| {
                         e.owner == Some(p)
                             && e.building_kind() == Some(BuildingKind::Barracks)

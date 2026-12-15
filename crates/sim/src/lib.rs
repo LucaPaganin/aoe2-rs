@@ -11,6 +11,7 @@ pub mod mapgen;
 pub mod math;
 pub mod path;
 pub mod rng;
+pub mod tech;
 pub mod vision;
 pub mod world;
 
@@ -18,6 +19,7 @@ pub mod world;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct EntityId(pub u32);
 
-pub use data::{BuildingKind, NodeKind, ResourceKind, Stock, UnitKind};
+pub use data::{BuildingKind, NodeKind, ResourceKind, Stock, UnitClass, UnitKind};
 pub use math::{Rect, TilePos, Vec2};
+pub use tech::{Age, Research, Tech};
 pub use world::{Command, CommandError, Entity, EntityKind, Order, PlayerId, World};
