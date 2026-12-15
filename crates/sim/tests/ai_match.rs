@@ -1,6 +1,6 @@
 //! Runs two AI players against each other headlessly.
 
-use realms_sim::ai::AiController;
+use realms_sim::ai::{AiController, Difficulty};
 use realms_sim::mapgen;
 use realms_sim::world::TICKS_PER_SECOND;
 use realms_sim::{BuildingKind, UnitKind};
@@ -95,4 +95,30 @@ fn simulation_is_deterministic() {
             .collect::<Vec<_>>()
     };
     assert_eq!(run(), run());
+}
+
+/// Plays `blue` against `red` for up to 30 minutes and returns the winner.
+fn duel(seed: u64, blue: Difficulty, red: Difficulty) -> Option<u8> {
+    let mut world = mapgen::skirmish(seed, mapgen::DEFAULT_SIZE, ["Blue", "Red"]);
+    let mut ais = [
+        AiController::with_difficulty(0, blue),
+        AiController::with_difficulty(1, red),
+    ];
+    for _ in 0..(TICKS_PER_SECOND * 60 * 30) {
+        for ai in &mut ais {
+            ai.update(&mut world);
+        }
+        world.step();
+        if world.winner.is_some() {
+            break;
+        }
+    }
+    world.winner
+}
+
+#[test]
+fn harder_levels_beat_easy() {
+    // Winner is player 0 (Blue) or 1 (Red); the seat of Easy alternates.
+    assert_eq!(duel(1, Difficulty::Normal, Difficulty::Easy), Some(0));
+    assert_eq!(duel(7, Difficulty::Easy, Difficulty::Hard), Some(1));
 }

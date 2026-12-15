@@ -44,7 +44,8 @@ impl Difficulty {
     fn max_workers(self) -> usize {
         match self {
             Self::Easy => 12,
-            Self::Normal | Self::Hard => 22,
+            Self::Normal => 22,
+            Self::Hard => 28,
         }
     }
 
@@ -53,7 +54,7 @@ impl Difficulty {
         match self {
             Self::Easy => 30,
             Self::Normal => 12,
-            Self::Hard => 10,
+            Self::Hard => 12,
         }
     }
 
@@ -61,8 +62,6 @@ impl Difficulty {
     fn age_up_workers(self, next: Age) -> usize {
         match (self, next) {
             (Self::Easy, _) => 99,
-            (Self::Hard, Age::Iron) => 12,
-            (Self::Hard, _) => 16,
             (_, Age::Iron) => 14,
             _ => 18,
         }
@@ -177,7 +176,7 @@ impl AiController {
                 Age::Iron => {
                     workers.len() >= self.difficulty.age_up_workers(next) && army.len() >= 8
                 }
-                _ => workers.len() >= self.difficulty.age_up_workers(next) && army.len() >= 6,
+                _ => workers.len() >= self.difficulty.age_up_workers(next) && army.len() >= 14,
             };
             if ready && !researching(Research::Age(next)) && w.can_advance(me, next) {
                 let town_hall = mine.iter().find(|e| {
@@ -278,6 +277,35 @@ impl AiController {
                     &mut busy,
                     &mut cmds,
                 );
+            }
+        }
+        // Nodes run dry: open a new camp where unclaimed resources remain.
+        for (res, camp, low) in [
+            (ResourceKind::Gold, BuildingKind::MiningCamp, 60),
+            (ResourceKind::Wood, BuildingKind::LumberCamp, 60),
+        ] {
+            let short = match res {
+                ResourceKind::Gold => stock.gold,
+                _ => stock.wood,
+            } < low;
+            if workers.len() >= 14 && short && count(camp) < 4 && pending(camp) == 0 {
+                let camps: Vec<Vec2> = mine
+                    .iter()
+                    .filter(|e| e.building_kind() == Some(camp))
+                    .map(|e| e.pos)
+                    .collect();
+                let spot = w
+                    .entities
+                    .values()
+                    .filter(|e| e.alive() && e.node_kind().map(|k| k.resource()) == Some(res))
+                    .filter(|e| w.vision[me as usize].is_explored(e.tile()))
+                    .filter(|e| e.pos.distance(home) <= 70.0)
+                    .filter(|e| camps.iter().all(|c| c.distance(e.pos) > 9.0))
+                    .min_by(|a, b| a.pos.distance(home).total_cmp(&b.pos.distance(home)))
+                    .map(|e| e.pos);
+                if let Some(pos) = spot {
+                    try_build(camp, pos, 0, &mut stock, &mut busy, &mut cmds);
+                }
             }
         }
         if workers.len() >= 18 && count(BuildingKind::Barracks) == 1 && stock.wood >= 300 {
@@ -415,7 +443,11 @@ impl AiController {
                         });
                     }
                 }
-                Some(BuildingKind::Barracks) if !saving && b.queue.len() < 2.min(MAX_QUEUE) => {
+                Some(BuildingKind::Barracks)
+                    if !saving
+                        && b.queue.len() < 2.min(MAX_QUEUE)
+                        && (self.difficulty != Difficulty::Easy || army.len() < 10) =>
+                {
                     let unit = if age < Age::Iron {
                         UnitKind::Soldier
                     } else if enemy_riders >= 2 && self.next_military % 2 == 1 {
@@ -480,6 +512,21 @@ impl AiController {
                 (ResourceKind::Stone, 0.0),
             ]
         };
+        // Stop piling up what we do not spend: damp a share by its stockpile.
+        let mut shares = shares;
+        for (r, sh) in shares.iter_mut() {
+            let have = match r {
+                ResourceKind::Food => stock.food,
+                ResourceKind::Wood => stock.wood,
+                ResourceKind::Gold => stock.gold,
+                ResourceKind::Stone => stock.stone,
+            } as f32;
+            *sh /= 1.0 + have / 400.0;
+        }
+        let norm: f32 = shares.iter().map(|(_, sh)| sh).sum();
+        for (_, sh) in shares.iter_mut() {
+            *sh /= norm.max(0.01);
+        }
         let assigned = |r: ResourceKind| {
             workers
                 .iter()

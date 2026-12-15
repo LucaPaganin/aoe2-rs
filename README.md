@@ -123,8 +123,10 @@ Ideas for the next steps, roughly in order:
 ## AI difficulty
 
 `--ai easy|normal|hard` selects the scripted opponent (default `normal`).
-Easy thinks slowly, keeps a small economy and skips techs and towers; Hard
-reacts faster and ages up sooner. All levels defend their base against
-visible raiders and pick counter units (pikemen vs. riders). The levels are
-rough: in AI-vs-AI runs Easy is still not reliably beaten, so treat the
-ordering as a work in progress.
+Easy thinks slowly, keeps 12 workers and a 10-unit army, and skips techs and
+towers; Normal builds a 22-worker economy; Hard reacts faster and runs 28
+workers. All levels defend their base against visible raiders, pick counter
+units (pikemen vs. riders), open new camps when nodes run dry, and rebalance
+gatherers away from resources they are piling up. An integration test checks
+that Normal and Hard beat Easy. Hard vs. Normal is close (Hard wins most
+games, not all).

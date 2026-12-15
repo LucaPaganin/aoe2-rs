@@ -133,8 +133,13 @@ and targets enemies it has seen (or the mirrored corner when it has seen none).
 
 ## AI difficulty and defence (decision log)
 
-- `Difficulty {Easy, Normal, Hard}` in `ai.rs` changes think rate, worker cap,
-  first attack wave, age-up timing and whether techs/towers are used.
+- `Difficulty {Easy, Normal, Hard}` in `ai.rs` changes think rate, worker cap
+  (12/22/28), army cap (Easy 10), first attack wave, and whether techs/towers
+  are used. A test (`harder_levels_beat_easy`) guards the ordering.
 - The AI defends: visible enemies near home pull the whole army back.
-- Age-up needs an army of 8 so saving never leaves the base defenceless.
-- Known limitation: difficulty ordering is not yet monotonic in AI-vs-AI.
+- Age-up needs an army (8 for Iron, 14 for Crown) so saving never leaves the
+  base defenceless; Dawn soldier spam punished early over-investment in ages.
+- Gold was the real bottleneck of long games: starting gold clusters are now
+  8 mines, and the AI builds extra camps when gold/wood run short.
+- Worker shares are damped by stockpile (no 6000 idle food).
+- Hard vs. Normal is only slightly in Hard's favour.

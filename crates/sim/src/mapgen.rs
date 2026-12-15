@@ -100,7 +100,7 @@ pub fn skirmish(seed: u64, size: i32, names: [&str; 2]) -> World {
         let berries = around(&mut rng, c, 6.0);
         cluster(&mut world, &mut rng, NodeKind::Berries, berries, 6);
         let gold = around(&mut rng, c, 9.0);
-        cluster(&mut world, &mut rng, NodeKind::GoldMine, gold, 5);
+        cluster(&mut world, &mut rng, NodeKind::GoldMine, gold, 8);
         let stone = around(&mut rng, c, 10.0);
         cluster(&mut world, &mut rng, NodeKind::StoneMine, stone, 4);
     }
