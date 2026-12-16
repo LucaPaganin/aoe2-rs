@@ -136,10 +136,19 @@ def build_ram(spec):
             wheels.append(w)
     bpy.context.view_layer.update()
 
+    tops = [o for o in parts + wheels if o.parent is None]
+    base = {o: o.location.z for o in tops}
+
     def pose(i):
-        # a quarter of the 8-spoke pattern per frame: the cycle looks continuous
+        # Rolling for real: a cycle of 4 frames is 90 degrees of wheel turn
+        # (two spoke pitches of the 8-spoke wheel), i.e. 0.7 m of travel, which
+        # is `cycle_len(Ram)` in the client (anim.rs). The whole ram also rocks
+        # up and down a little so the back and front views are not still.
         for w in wheels:
-            w.rotation_euler = Euler((i * math.radians(11.25), 0, 0))
+            w.rotation_euler = Euler((i * math.radians(22.5), 0, 0))
+        bob = (0.0, 0.045, 0.0, 0.045)[i % 4]
+        for o in tops:
+            o.location.z = base[o] + bob
         bpy.context.view_layer.update()
 
     return parts, pose
@@ -155,3 +164,57 @@ def build_pickaxe():
     tipl = S.box("pickaxe_tipl", (0.14, 0.05, 0.05), (0.34, 0, 0.93), iron, rot=(0, 0.5, 0))
     tipr = S.box("pickaxe_tipr", (0.14, 0.05, 0.05), (-0.34, 0, 0.93), iron, rot=(0, -0.5, 0))
     return [haft, head, tipl, tipr]
+
+
+def build_scaffold(size, spec):
+    """Builder's scaffolding for a `size`-tile footprint, from primitives: a dirt
+    foundation with a few stones, corner and mid poles, two rails and a deck on
+    the front and the sides, a brace, a ladder and piles of planks. No team
+    colour: it is the same for every player. Metres; 1 tile = TILE_M."""
+    tile = spec.get("tile_m", 2.15)
+    W = size * tile * 0.94
+    H = spec.get("height_tiles", 1.5) * tile
+    wood = S.mat("scaf_wood", (0.55, 0.38, 0.2), 0.85)
+    dark = S.mat("scaf_dark", (0.38, 0.25, 0.13), 0.9)
+    soil = S.mat("scaf_soil", (0.33, 0.24, 0.15), 0.95)
+    stone = S.mat("scaf_stone", (0.5, 0.49, 0.46), 0.9)
+    rope = S.mat("scaf_rope", (0.7, 0.6, 0.4), 0.9)
+    ground = S.box("scaffold_soil", (W + 0.3, W + 0.3, 0.08), (0, 0, 0.04), soil)
+    ground.hide_render = True  # only sizes the footprint: the client paints the soil itself
+    parts = [ground]
+    # stones scattered on the foundation (deterministic)
+    for i, (x, y, s) in enumerate([(-0.9, -1.0, 0.28), (0.8, -1.1, 0.22)]):  # stones by the front poles
+        parts.append(S.box(f"scaffold_stone{i}", (s, s * 0.8, s * 0.6), (x * W / 2.2, y * W / 2.2, 0.1 + s * 0.3), stone, rot=(0, 0, 0.4 * i)))
+    half = W / 2
+    xs = [-half, half] if size < 3 else [-half, 0, half]
+    ys = [-half, half]
+    for x in xs:
+        for y in ys:
+            parts.append(S.box("scaffold_pole", (0.11, 0.11, H), (x, y, H / 2 + 0.05), wood))
+    levels = (0.38, 0.72)
+    for z in levels:
+        zz = z * H
+        parts.append(S.box("scaffold_rail", (W + 0.15, 0.07, 0.13), (0, -half, zz), dark))  # front
+        parts.append(S.box("scaffold_rail", (W + 0.15, 0.07, 0.13), (0, half, zz), dark))  # back
+        for x in (-half, half):
+            parts.append(S.box("scaffold_rail", (0.07, W + 0.15, 0.13), (x, 0, zz), dark))  # sides
+    # a deck on the front at the upper level, planks across
+    zd = levels[1] * H
+    for i in range(6):
+        parts.append(S.box("scaffold_plank", (W / 6 - 0.04, 0.55, 0.05), (-half + (i + 0.5) * W / 6, -half - 0.2, zd + 0.1), wood))
+    # a diagonal brace across the front
+    import math as _m
+
+    ang = _m.atan2(levels[1] * H - levels[0] * H, W)
+    parts.append(S.box("scaffold_brace", (_m.hypot(W, (levels[1] - levels[0]) * H), 0.06, 0.1), (0, -half - 0.05, (levels[0] + levels[1]) / 2 * H), dark, rot=(0, -ang, 0)))
+    # a ladder on the east side
+    lx = half + 0.25
+    for dy in (-0.25, 0.25):
+        parts.append(S.box("scaffold_rung", (0.06, 0.06, zd + 0.3), (lx, -half * 0.3 + dy, (zd + 0.3) / 2), wood, rot=(0.0, 0.18, 0)))
+    for k in range(5):
+        parts.append(S.box("scaffold_rung", (0.05, 0.55, 0.05), (lx + 0.03 * k, -half * 0.3, 0.3 + k * (zd - 0.2) / 5), wood))
+    # planks and poles piled beside the foundation, a coil of rope
+    for k in range(4):
+        parts.append(S.box("scaffold_pile", (0.9, 0.16, 0.08), (-half - 0.45, half * 0.2, 0.12 + k * 0.1), wood, rot=(0, 0, 0.05 * k)))
+    parts.append(S.cyl("scaffold_rope", 0.16, 0.12, (half * 0.4, -half - 0.55, 0.14), rope, verts=10))
+    return parts

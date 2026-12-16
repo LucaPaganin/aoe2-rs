@@ -507,6 +507,9 @@ fn draw_building(game: &Game, e: &Entity, k: BuildingKind) {
     let sprite = &game.art.buildings[&(k, owner)];
     let anchor = WPos::new(e.rect.x as f32, e.rect.y as f32);
     if !e.is_complete() {
+        // Foundation, then the building rising out of it, then the scaffolding
+        // around it, which fades away at the very end.
+        draw_foundation(game, e);
         draw_sprite_partial(
             game,
             sprite,
@@ -514,7 +517,13 @@ fn draw_building(game: &Game, e: &Entity, k: BuildingKind) {
             0.12 + 0.88 * e.progress,
             Color::new(1.0, 0.95, 0.85, 0.92),
         );
-        draw_scaffold(game, e);
+        match game.art.scaffolds.get(&k.stats().size) {
+            Some(scaffold) => {
+                let a = ((1.0 - e.progress) / SCAFFOLD_FADE).clamp(0.0, 1.0);
+                draw_sprite(game, scaffold, anchor, Color::new(1.0, 1.0, 1.0, a), false);
+            }
+            None => draw_scaffold(game, e),
+        }
         return;
     }
     let tint = if k == BuildingKind::Farm {
@@ -529,6 +538,20 @@ fn draw_building(game: &Game, e: &Entity, k: BuildingKind) {
     }
 }
 
+/// Share of the work, at the end, over which the scaffolding fades out.
+const SCAFFOLD_FADE: f32 = 0.2;
+
+/// Packed earth where a building is going up.
+fn draw_foundation(game: &Game, e: &Entity) {
+    let t = game.cam.tile_px();
+    let r = e.rect;
+    let s = game.cam.to_screen(WPos::new(r.x as f32, r.y as f32));
+    let (w, h) = (r.w as f32 * t, r.h as f32 * t);
+    draw_rectangle(s.x, s.y, w, h, Color::new(0.33, 0.24, 0.15, 0.85));
+    draw_rectangle_lines(s.x, s.y, w, h, 2.0, Color::new(0.2, 0.14, 0.08, 0.9));
+}
+
+/// Fallback scaffolding (lines) for sizes without an image.
 fn draw_scaffold(game: &Game, e: &Entity) {
     let t = game.cam.tile_px();
     let r = e.rect;

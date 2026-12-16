@@ -309,6 +309,18 @@ pub fn frames(png: &[u8], player: u8) -> (usize, Vec<Vec<u8>>) {
     (h, frames)
 }
 
+/// Scaffolding images by footprint size (tiles): same for every player.
+pub const SCAFFOLD_IMAGES: &[(i32, &[u8])] = &[
+    (
+        2,
+        include_bytes!("../../../assets/units/building_scaffold_2.png"),
+    ),
+    (
+        3,
+        include_bytes!("../../../assets/units/building_scaffold_3.png"),
+    ),
+];
+
 /// What a worker is doing with its hands; picks the work sheet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum WorkKind {
@@ -685,9 +697,11 @@ pub fn node_image(png: &[u8]) -> NodeImage {
     }
 }
 
-/// Row of the planted foot in a cell of `cell` px (148 of 160).
+/// Row of the planted foot in a cell of `cell` px (148 of 160; 0.8 of a big cell).
 pub fn foot_y(cell: usize) -> f32 {
-    cell as f32 * 37.0 / 40.0
+    // Big cells (rider, ram) plant higher: their near hooves and wheels reach
+    // far below the centre point (`scene.py::setup_render` has the same rule).
+    cell as f32 * if cell > CELL { 0.8 } else { 37.0 / 40.0 }
 }
 
 /// A decoded building image: RGBA8 at the atlas resolution plus its size in

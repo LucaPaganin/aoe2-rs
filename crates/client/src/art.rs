@@ -444,6 +444,8 @@ pub struct Art {
     /// a list of variants picked by entity id.
     pub nodes: HashMap<NodeKind, Vec<Vec<Sprite>>>,
     pub buildings: HashMap<(BuildingKind, u8), Sprite>,
+    /// Scaffolding drawn over a building under construction, by footprint size.
+    pub scaffolds: HashMap<i32, Sprite>,
     pub units: HashMap<(UnitKind, u8, u8), Sprite>,
     /// Sheet-based units (`sheets.rs`): (kind, player, view, frame).
     pub sheet_units: HashMap<(UnitKind, u8, View, u8), Sprite>,
@@ -462,6 +464,7 @@ pub const MILL_HUB: (f32, f32) = (1.00, 2.18);
 struct Packed {
     nodes: HashMap<NodeKind, Vec<Vec<Sprite>>>,
     buildings: HashMap<(BuildingKind, u8), Sprite>,
+    scaffolds: HashMap<i32, Sprite>,
     units: HashMap<(UnitKind, u8, u8), Sprite>,
     sheet_units: HashMap<(UnitKind, u8, View, u8), Sprite>,
     sheet_frames: HashMap<(UnitKind, View), u8>,
@@ -502,6 +505,12 @@ fn pack_all(p: &mut Packer) -> Packed {
         }),
     );
     let mut buildings = HashMap::new();
+    let mut scaffolds = HashMap::new();
+    for &(size, png) in sheets::SCAFFOLD_IMAGES {
+        let b = sheets::building(png, 0, size);
+        let (wt, ht) = (size as f32, size as f32 + b.overhang);
+        scaffolds.insert(size, p.place(b.w, b.h, &b.px, wt, ht, 0.0, b.overhang));
+    }
     let mut units = HashMap::new();
     let mut sheet_units = HashMap::new();
     let mut sheet_frames = HashMap::new();
@@ -557,6 +566,7 @@ fn pack_all(p: &mut Packer) -> Packed {
     Packed {
         nodes,
         buildings,
+        scaffolds,
         units,
         sheet_units,
         sheet_frames,
@@ -608,6 +618,7 @@ impl Art {
             terrain: bake_terrain(world),
             nodes: packed.nodes,
             buildings: packed.buildings,
+            scaffolds: packed.scaffolds,
             units: packed.units,
             sheet_units: packed.sheet_units,
             sheet_frames: packed.sheet_frames,

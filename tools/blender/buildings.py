@@ -29,7 +29,13 @@ SS = 2
 def place_parts(m, spec, srcdir_of):
     """Imports every piece of a building and returns (objects, meshes)."""
     objs, meshes, first = [], [], None
-    for p in spec["parts"]:
+    if spec.get("recipe") == "scaffold":
+        import recipes
+
+        parts = recipes.build_scaffold(spec["size"], spec)
+        spec["_first"] = [parts[0]]
+        return parts, parts
+    for p in spec.get("parts", []):
         sdir = srcdir_of(m, p["source"])
         tex = os.path.join(sdir, p["textures"]) if "textures" in p else None
         nx, ny, dx, dy = p.get("grid", (1, 1, 0, 0))
@@ -81,11 +87,11 @@ def place_parts(m, spec, srcdir_of):
     return objs, meshes
 
 
-def team_flag(height, at):
-    """Pole and blue flag (the painted buildings fly one too)."""
+def team_flag(height, at, k=1.0):
+    """Pole and blue flag (the painted buildings fly one too); `k` scales them."""
     x, y = at
-    pole = S.cyl("pole", 0.04, height, (x, y, height / 2), S.mat("pole", (0.35, 0.25, 0.15), 0.8), verts=6)
-    flag = S.box("flag", (0.6, 0.03, 0.38), (x + 0.32, y, height - 0.22), S.mat("team", S.TEAM, 0.7))
+    pole = S.cyl("pole", 0.04 * k, height, (x, y, height / 2), S.mat("pole", (0.35, 0.25, 0.15), 0.8), verts=6)
+    flag = S.box("flag", (0.6 * k, 0.03 * k, 0.38 * k), (x + 0.32 * k, y, height - 0.22 * k), S.mat("team", S.TEAM, 0.7))
     return [pole, flag]
 
 
@@ -98,7 +104,8 @@ def render_building(m, name, srcdir_of, cache, samples, out, report):
     bpy.context.collection.objects.link(root)
     for o in objs:
         o.parent = root
-    root.scale = (1, 1, spec.get("zscale", 1.0))  # squash tall models
+    zs = spec.get("zscale", m["render"].get("building_zscale", 1.0))
+    root.scale = (1, 1, zs)
     bpy.context.view_layer.update()
     # footprint: the pieces' x/y extent; model units per tile follows from it
     lo, hi = SC.bbox(meshes)
@@ -110,6 +117,20 @@ def render_building(m, name, srcdir_of, cache, samples, out, report):
     root.location = Vector((-cx, -cy, -lo.z))
     bpy.context.view_layer.update()
     lo, hi = SC.bbox(meshes)
+    if "max_overhang" in spec:
+        # squash the height so the image is at most `max_overhang` tiles taller
+        # than the footprint (v' = y + z / tan(elev) is the stretched coordinate)
+        hz = (hi.z - lo.z) / zs
+        top_y = hi.y
+        zs = ((spec["max_overhang"] + size / 2.0) * tile_m - top_y) * math.tan(math.radians(ELEV)) / hz
+        zs = max(0.3, min(zs, 1.0))
+        root.scale = (1, 1, zs)
+        bpy.context.view_layer.update()
+        lo0, _ = SC.bbox(meshes)
+        root.location = Vector((-cx, -cy, root.location.z - lo0.z))
+        bpy.context.view_layer.update()
+        lo, hi = SC.bbox(meshes)
+        print(f"  {name}: height squashed to {zs:.2f} for an overhang of {spec['max_overhang']} tiles")
     hub = spec.get("_hub")
     if hub is not None:
         hub = hub + root.location
@@ -117,7 +138,8 @@ def render_building(m, name, srcdir_of, cache, samples, out, report):
     if flag_h:
         # back-left corner by default, like the painted buildings' flags
         fx, fy = spec.get("flag_at", (lo.x + 0.25, hi.y - 0.25))
-        for o in team_flag(hi.z + flag_h, (fx, fy)):
+        flag_h = 0.3 * tile_m  # a pennant, not a mast: heights count towards the overhang
+        for o in team_flag(hi.z + flag_h, (fx, fy), tile_m / 1.6):
             meshes.append(o)
         bpy.context.view_layer.update()
         lo, hi = SC.bbox(meshes)

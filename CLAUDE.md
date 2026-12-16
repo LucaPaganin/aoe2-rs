@@ -59,7 +59,8 @@ tools/gen_sprites.py   (legacy, Gemini) batch-generates missing sheets with the 
                    watching the world; the sim knows nothing about them)
   src/platform.rs  desktop vs browser: launch options (CLI or URL query), saves
                    (files or localStorage)
-assets/          units/ (sheets and building images, made by tools/blender),
+assets/          units/ (sheets, work strips, building and scaffold images) and
+                 nodes/ (trees, ore, berries by stage), both made by tools/blender;
                  sketches/ (painted art exported as references, dump_sketches)
 web/             browser build: index.html, realms.js (JS side of platform.rs),
                  build.sh → web/dist; published by .github/workflows/pages.yml

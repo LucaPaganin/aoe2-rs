@@ -53,7 +53,8 @@ pub const WORK_CYCLE: f32 = 0.9;
 pub fn cycle_len(kind: UnitKind) -> f32 {
     match kind {
         UnitKind::Rider => 1.3,
-        UnitKind::Ram => 0.8,
+        // 4 frames = a quarter turn of the wheels (`recipes.py::build_ram`).
+        UnitKind::Ram => 0.33,
         _ => 0.75,
     }
 }

@@ -96,7 +96,40 @@ def to_strip(render_dir, anim, view, n, cell, dst):
     for i, f in enumerate(frames):
         strip.paste(f, (i * cell, 0))
     strip.save(dst)
+    edge_check(strip, cell, dst)
+    motion_check(strip, cell, dst)
     return frames
+
+
+def edge_check(strip, cell, name, margin=4):
+    """Warns when a figure touches the cell border (it would be cut off)."""
+    import numpy as np
+
+    a = np.asarray(strip.convert("RGBA"))[..., 3] > 8
+    n = a.shape[1] // cell
+    for i in range(n):
+        c = a[:, i * cell : (i + 1) * cell]
+        if c[:margin].any() or c[-margin:].any() or c[:, :margin].any() or c[:, -margin:].any():
+            print(f"  WARNING {os.path.basename(name)} frame {i}: figure within {margin}px of the cell edge")
+            return
+
+
+def motion_check(strip, cell, name, min_diff=5.0):
+    """Warns when consecutive walk frames are nearly identical (the unit would
+    slide): mean colour difference over the pixels either frame covers."""
+    import numpy as np
+
+    im = np.asarray(strip.convert("RGBA")).astype(float)
+    n = im.shape[1] // cell
+    if n < 2:
+        return
+    for i in range(n):
+        a, b = im[:, i * cell : (i + 1) * cell], im[:, ((i + 1) % n) * cell : (((i + 1) % n) + 1) * cell]
+        m = (a[..., 3] > 8) | (b[..., 3] > 8)
+        d = float(np.abs(a - b)[..., :3].sum(-1)[m].mean()) if m.any() else 0.0
+        if d < min_diff:
+            print(f"  WARNING {os.path.basename(name)}: frames {i} and {(i + 1) % n} are nearly identical (diff {d:.1f})")
+            return
 
 
 def render_unit(m, name, srcdir_of, cache, samples, out, report, anims):

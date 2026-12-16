@@ -1,6 +1,6 @@
 # Sprite phase 2: work animations, resource art, scaffolding
 
-Status: **design, prototype pending** (2026-12-16). Follows
+Status: **built, in PR #17** (2026-12-16): worker work animations, 3D trees/ore/berries with stages, scaffolding, ram/rider fixes, building height cap. See section 9 for what changed against this design. Follows
 [`sprite-pipeline.md`](sprite-pipeline.md) (phase 1, in the game since PR #17).
 Luca asked for: workers that really chop, mine, forage, farm and build instead
 of rocking; 3D art for trees, gold, stone and food so the world matches the
@@ -149,3 +149,13 @@ touches the cell edge in any view (checked automatically).
 3. Remaining worker actions, then resources (ore, bushes, farm), then
    scaffolding. **Gate G2:** a full preview played by Luca.
 4. Production of everything, docs, PR.
+
+## 9. As built (2026-12-16) and what changed against the plan
+
+- **Worker actions** (`[unit.worker.actions.*]`): chop, mine, build, forage, farm, 8 frames x 5 views each. The clips are borrowed from the Warrior of the same rig (`Sword_Attack`, `Sword_AttackFast`, `PickUp`) with a tool in the hand (axe, hammer and scythe from Medieval Weapons, a pickaxe built from primitives in `recipes.py`). No new animation was authored. The client picks the sheet from the order (`render.rs::draw_unit`, `Art::work_frame`), with a game-time loop (`anim.rs::work_phase`, `WORK_CYCLE`), and falls back to the old lean when a sheet is missing.
+- **World objects** (`nodes.py`, `assets/nodes/`): trees (6 + stump below 30% wood), stone and gold (3 stages by amount left), berries (full/picked). Source: Quaternius Ultimate Nature Pack (CC0, in the manifest with its hash). Gold is the same rocks darkened with gold-painted nuggets. The farm is still the building image.
+- **Scaffolding** (`building.scaffold_2/3`, `recipes.py::build_scaffold`): drawn over the half-built building and faded out over the last 20% of the work, on top of a foundation patch the client paints (`render.rs::draw_foundation`). One image per footprint size, team-neutral.
+- **Atlas.** The shelf packer wasted rows on tall buildings next to short strips and overflowed at 60% real use. It is now MaxRects (best short side) with per-frame crops; the atlas is 68% used at 2048 with everything above. The budget test still allows up to 85%.
+- **Scale.** The playtester review of PR #17 (`playtest/pr17/review.md`) found the real problems: buildings far taller than their footprint, a ram bigger than a rider, rider and ram with four nearly identical walk frames in the back views, and 3D buildings next to flat 2D trees. The "door is 1.1x a soldier" rule in section 6 was dropped: the models cannot satisfy it inside a 2-tile footprint, and classic RTS buildings are not that scale either. In its place: `max_overhang` per building (height is squashed so the image rises at most that many tiles above the footprint) and a smaller flag. Trees and ore are now 3D as well, which fixes the style split.
+- **Ram and rider.** Cells 320 and 256 with the planted point at 0.8 of the cell (`foot_y` in `sheets.rs` and `scene.py::setup_render` share the rule), because near hooves and wheels reach far below it and were cut at the cell edge. The ram's wheels now turn a quarter turn per cycle (`cycle_len(Ram) = 0.33` tiles) and the body rocks 4.5 cm, so back views are not still. `build.py render` warns when a figure is within 4 px of its cell edge or when two walk frames are nearly identical.
+- **Open:** the work loop is not tied to actual resource gain events; tools and clips are borrowed so the worker's motions are generic; soldier attack and death rows, the farm's growth stages and the wall are still to do; the terrain's dark squares look pixelated at zoom 2 (not an art-pipeline issue).

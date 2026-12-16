@@ -195,8 +195,8 @@ team_key = { Warrior_Texture = [0.94, 0.045, 0.5] }
 texture_gain = 1.5
 horse_source = "farm"
 horse_model = "FBX/Horse.fbx"
-cell = 224
-figure_px = 150
+cell = 256
+figure_px = 138
 height = 1.9
 rider_scale = 2.0
 seat_height = 0.72
@@ -211,50 +211,58 @@ exclude_from_fit = ["spear"]
 [unit.ram]
 kind = "Ram"
 recipe = "ram"                # built from primitives in recipes.py, no source pack
-cell = 224
-figure_px = 125
-height = 3.5
+cell = 320
+figure_px = 82
+height = 4.4
 
 # -------------------------------------------------------------- buildings
 # size in tiles; parts are placed in model units (the pieces' own scale).
 
 [building.house]
+max_overhang = 0.6   # tiles above the footprint: heights are squashed to fit
 size = 2
 flag = 0.8
 parts = [{ source = "village", model = "Buildings/FBX/House_1.fbx" }]
 
 [building.lumbercamp]
+max_overhang = 0.5   # tiles above the footprint: heights are squashed to fit
 size = 2
 flag = 0.8
 parts = [{ source = "village", model = "Buildings/FBX/Sawmill.fbx" }]
 
 [building.smithy]
+max_overhang = 0.55   # tiles above the footprint: heights are squashed to fit
 size = 2
 flag = 0.8
 parts = [{ source = "village", model = "Buildings/FBX/Blacksmith.fbx" }]
 
 [building.stable]
+max_overhang = 0.55   # tiles above the footprint: heights are squashed to fit
 size = 3
 flag = 0.8
 parts = [{ source = "village", model = "Buildings/FBX/Stable.fbx" }]
 
 [building.watchtower]
+max_overhang = 1.9   # tiles above the footprint: heights are squashed to fit
 size = 2
 flag = 0.8
 parts = [{ source = "village", model = "Buildings/FBX/Bell_Tower.fbx" }]
 
 [building.townhall]
+max_overhang = 0.9   # tiles above the footprint: heights are squashed to fit
 size = 3
 flag = 1.0
 parts = [{ source = "village", model = "Buildings/FBX/Inn.fbx" }]
 
 [building.mill]
+max_overhang = 1.1   # tiles above the footprint: heights are squashed to fit
 size = 2
 flag = 0.8
 # the client draws turning sails at the hub (art.rs MILL_HUB): hide the pack's blades
 parts = [{ source = "village", model = "Buildings/FBX/Mill.fbx", hide = ["Blades"], hub_mesh = "Blades" }]
 
 [building.barracks]
+max_overhang = 0.7   # tiles above the footprint: heights are squashed to fit
 size = 3
 flag = 0.9
 parts = [
@@ -262,6 +270,7 @@ parts = [
 ]
 
 [building.siegeworkshop]
+max_overhang = 0.6   # tiles above the footprint: heights are squashed to fit
 size = 3
 flag = 0.9
 ground = { size = [3.0, 3.0], color = [0.36, 0.28, 0.2] }
@@ -276,6 +285,7 @@ parts = [
 ]
 
 [building.miningcamp]
+max_overhang = 0.5   # tiles above the footprint: heights are squashed to fit
 size = 2
 flag = 0.7
 ground = { size = [2.0, 2.0], color = [0.36, 0.28, 0.2] }
@@ -294,6 +304,22 @@ parts = [
   { source = "crops", model = "FBX/Wheat_4.fbx", scale = 0.38, grid = [11, 11, 0.21, 0.21], loc = [0, 0, 0.05] },
 ]
 
+
+# Scaffolding shown while a building is under construction (one per footprint
+# size, the same for every player). Drawn over the half-built building.
+[building.scaffold_2]
+size = 2
+recipe = "scaffold"
+tile_m = 2.15
+height_tiles = 1.3
+fill = 0.94
+
+[building.scaffold_3]
+size = 3
+recipe = "scaffold"
+tile_m = 2.15
+height_tiles = 1.7
+fill = 0.94
 
 # ------------------------------------------------------------------ nodes
 # World objects. size/anchor in tiles (the painted sprites' canvas); a stage is

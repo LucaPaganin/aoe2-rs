@@ -220,7 +220,9 @@ def setup_render(cell, figure_px, height_m, samples, exposure):
     """Shared camera and light at `cell` px, scaled so `height_m` metres are
     `figure_px` pixels; feet land on the game's foot row."""
     S.CELL = cell
-    S.FOOT_ROW = cell * 37 / 40
+    # big cells (rider, ram) keep the planted point higher: their near hooves and
+    # wheels reach well below it (`foot_y` in sheets.rs uses the same rule)
+    S.FOOT_ROW = cell * (0.8 if cell > 160 else 37 / 40)
     ortho = cell / (figure_px / height_m)
     cam = S.setup_scene(samples, ortho)
     S.frame_camera(cam, ortho)
