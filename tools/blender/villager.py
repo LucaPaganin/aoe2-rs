@@ -1,0 +1,516 @@
+"""Villager prototype: realistic CC0 body + our own clothes and tools + free mocap.
+
+Run with the bpy venv (see docs/sprite-villager.md):
+
+    python tools/blender/villager.py fetch                # Quaternius UAL1/UAL2 (CC0) -> cache
+    python tools/blender/villager.py render [--out DIR] [--dirs s,se,...] [--anims idle,walk,...]
+                                            [--samples N] [--frames-scale]
+
+What is made here and what is borrowed:
+
+- body + skeleton: the Quaternius "Universal Animation Library 2" mannequin (CC0);
+- clothes: NOT separate meshes. The body's own faces are coloured by region
+  (tunic, trousers, boots, skin, hair) with vertex colours, so the clothes
+  deform exactly like the body. Hat, belt, axe and log bundle are built here
+  from primitives (this file) and follow a bone each frame;
+- motion: free CC0 clips from the same two Quaternius libraries (same skeleton,
+  so no retargeting): Idle_Loop, Walk_Loop (UAL1), Walk_Carry_Loop and
+  TreeChopping_Loop (UAL2);
+- look: the common style layer of docs/sprite-style.md (cel bands, outline).
+"""
+
+import glob
+import math
+import os
+import sys
+import urllib.request
+import zipfile
+
+CACHE = os.environ.get("FERRUM_SPRITE_CACHE", os.path.expanduser("~/.cache/ferrum-sprites"))
+SOURCES = {
+    "ual1": "https://opengameart.org/sites/default/files/universal_animation_librarystandard.zip",
+    "ual2": "https://opengameart.org/sites/default/files/universal_animation_library_2standard.zip",
+}
+
+CELL, SS, ELEV, FOOT_ROW = 160, 2, 25, 148
+FIG_PX, FIG_M = 104, 1.8  # a standing villager is 104 px tall in a 160 px cell
+DIRS = {"s": 0, "se": 45, "e": 90, "ne": 135, "n": 180, "nw": 225, "w": 270, "sw": 315}
+# animation -> (source action, frames to sample)
+ANIMS = {
+    "idle": ("Rig|Rig|Idle_Loop", 4),
+    "walk": ("Rig|Rig|Walk_Formal_Loop", 8),
+    "carry": ("Walk_Carry_Loop", 8),
+    "chop": ("TreeChopping_Loop", 8),
+}
+
+# Palette (sRGB). Tunic is the team part (the game recolours the blue band).
+SKIN = (0.87, 0.64, 0.48)
+HAIR = (0.28, 0.18, 0.11)
+TEAM = (0.188, 0.439, 0.847)
+TROUSER = (0.52, 0.42, 0.30)
+BOOT = (0.22, 0.15, 0.10)
+BELT = (0.30, 0.19, 0.10)
+STRAW = (0.86, 0.72, 0.38)
+WOOD = (0.58, 0.38, 0.19)
+STEEL = (0.68, 0.70, 0.74)
+EDGE = (0.88, 0.90, 0.94)
+BARK = (0.42, 0.28, 0.15)
+CUT = (0.82, 0.64, 0.40)
+
+# Axe grip, tuned by eye on the chop clip (sign flips head side, roll turns the blade).
+POSTURE = {"deg": -12.0}  # extra backward bend of the spine for idle/walk (the clips are hunched)
+AXE = {"sign": 1.0, "roll": 0.0, "grip_along": 0.08}
+
+
+def fetch():
+    os.makedirs(CACHE, exist_ok=True)
+    for name, url in SOURCES.items():
+        d = os.path.join(CACHE, name)
+        if os.path.isdir(d):
+            continue
+        z = os.path.join(CACHE, name + ".zip")
+        print("download", url)
+        urllib.request.urlretrieve(url, z)
+        zipfile.ZipFile(z).extractall(d)
+        lic = glob.glob(os.path.join(d, "*", "License.txt"))
+        assert lic and "CC0" in open(lic[0]).read(), f"{name}: licence is not CC0"
+    print("ok:", CACHE)
+
+
+# ---------------------------------------------------------------- scene (bpy)
+
+
+def _bpy():
+    import bpy
+
+    return bpy
+
+
+def load_rig():
+    """UAL2 mannequin + skeleton, plus the UAL1 clips copied over (same bones)."""
+    bpy = _bpy()
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.fbx(filepath=glob.glob(os.path.join(CACHE, "ual1", "*", "Unreal Engine", "AL_Standard.fbx"))[0])
+    for n in ("Rig|Rig|Idle_Loop", "Rig|Rig|Walk_Formal_Loop"):
+        act = bpy.data.actions[n]
+        act.use_fake_user = True
+        # the FBX clips also animate the armature *object* (yaw, scale): keep bone channels only
+        for cb in act.layers[0].strips[0].channelbags:
+            for fc in [f for f in cb.fcurves if not f.data_path.startswith("pose.bones")]:
+                cb.fcurves.remove(fc)
+    for o in list(bpy.data.objects):
+        bpy.data.objects.remove(o)
+    bpy.ops.import_scene.gltf(filepath=glob.glob(os.path.join(CACHE, "ual2", "*", "Unreal-Godot", "UAL2_Standard.glb"))[0])
+    for o in list(bpy.data.objects):
+        if o.name.startswith("Icosphere"):
+            bpy.data.objects.remove(o)
+    arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
+    body = bpy.data.objects["Mannequin"]
+    arm.animation_data_create()
+    return arm, body
+
+
+def srgb(c):
+    return tuple(((x + 0.055) / 1.055) ** 2.4 if x > 0.04045 else x / 12.92 for x in c)
+
+
+def colour_body(body, arm):
+    """Clothes = vertex colours by region. Sharp edges: one colour per face."""
+    bpy = _bpy()
+    me = body.data
+    names = [g.name for g in body.vertex_groups]
+    dom = []
+    for v in me.vertices:
+        best = max(v.groups, key=lambda g: g.weight)
+        dom.append(names[best.group])
+    z = [v.co.z for v in me.vertices]
+    head_ids = [i for i, d in enumerate(dom) if d == "Head"]
+    htop = max(z[i] for i in head_ids)
+    hy = sum(me.vertices[i].co.y for i in head_ids) / len(head_ids)
+
+    def region(i):
+        d, co = dom[i], me.vertices[i].co
+        if d == "Head":
+            return "hair" if (co.z > htop - 0.07 or (co.y > hy + 0.03 and co.z > htop - 0.14)) else "skin"
+        if d == "neck_01":
+            return "skin"
+        if d.startswith(("hand", "index", "middle", "ring", "pinky", "thumb", "lowerarm")):
+            return "skin"
+        if d.startswith(("foot", "ball")):
+            return "boot"
+        if d.startswith("calf"):
+            return "boot" if co.z < 0.32 else "trouser"
+        if d.startswith("thigh"):
+            return "tunic" if co.z > 0.74 else "trouser"
+        if d.startswith(("pelvis", "spine", "clavicle", "upperarm", "root")):
+            return "tunic" if co.z > 0.70 else "trouser"
+        return "trouser"
+
+    reg = [region(i) for i in range(len(dom))]
+    pal = {"skin": SKIN, "hair": HAIR, "tunic": TEAM, "trouser": TROUSER, "boot": BOOT}
+    col = me.color_attributes.new("Col", "FLOAT_COLOR", "CORNER")
+    data = []
+    for p in me.polygons:
+        rs = [reg[v] for v in p.vertices]
+        r = max(set(rs), key=rs.count)
+        c = (*srgb(pal[r]), 1.0 if r == "tunic" else 0.0)
+        data += list(c) * p.loop_total
+    col.data.foreach_set("color", data)
+    return htop, hy
+
+
+def mesh_from(name, parts):
+    """parts: list of (verts, faces, colour, team). Returns an object with a
+    face-corner colour attribute 'Col' (alpha = team mask)."""
+    bpy = _bpy()
+    verts, faces, cols = [], [], []
+    for pv, pf, c, team in parts:
+        base = len(verts)
+        verts += pv
+        for f in pf:
+            faces.append([base + i for i in f])
+            cols.append((*srgb(c), 1.0 if team else 0.0))
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(verts, [], faces)
+    me.update()
+    att = me.color_attributes.new("Col", "FLOAT_COLOR", "CORNER")
+    flat = []
+    for p, c in zip(me.polygons, cols):
+        flat += list(c) * p.loop_total
+    att.data.foreach_set("color", flat)
+    for p in me.polygons:
+        p.use_smooth = False
+    o = bpy.data.objects.new(name, me)
+    bpy.context.collection.objects.link(o)
+    return o
+
+
+def cyl(c, axis, r, length, segs=10, side=BARK, cap=CUT, r2=None):
+    """Cylinder as a part. `axis` is a unit vector; returns [(verts, faces, colour, team)]."""
+    from mathutils import Vector
+
+    a = Vector(axis).normalized()
+    t = Vector((0, 0, 1)) if abs(a.z) < 0.9 else Vector((1, 0, 0))
+    u = a.cross(t).normalized()
+    w = a.cross(u)
+    c = Vector(c)
+    r2 = r if r2 is None else r2
+    v = []
+    for k, rr in ((-0.5, r), (0.5, r2)):
+        for i in range(segs):
+            ang = 2 * math.pi * i / segs
+            v.append(tuple(c + a * (k * length) + (u * math.cos(ang) + w * math.sin(ang)) * rr))
+    f_side = [[i, (i + 1) % segs, segs + (i + 1) % segs, segs + i] for i in range(segs)]
+    bot = list(reversed(range(segs)))
+    top = [segs + i for i in range(segs)]
+    return [(v, f_side, side, False), (v, [bot, top], cap, False)]
+
+
+def ellipsoid(c, rad, segs=12, rings=6, col=STRAW, top_only=False):
+    v, f = [], []
+    r0 = rings // 2 if top_only else 0
+    for j in range(r0, rings + 1):
+        phi = math.pi * j / rings  # 0 at the pole
+        phi = phi / 1 if not top_only else (math.pi / 2) * (rings - j) / (rings - r0) if False else phi
+    # simple UV sphere (full), optionally clipped to the upper half
+    rows = []
+    for j in range(rings + 1):
+        phi = math.pi * j / rings
+        if top_only and phi > math.pi / 2:
+            break
+        rows.append(phi)
+    for phi in rows:
+        for i in range(segs):
+            th = 2 * math.pi * i / segs
+            v.append((c[0] + rad[0] * math.sin(phi) * math.cos(th), c[1] + rad[1] * math.sin(phi) * math.sin(th), c[2] + rad[2] * math.cos(phi)))
+    for j in range(len(rows) - 1):
+        for i in range(segs):
+            a, b = j * segs + i, j * segs + (i + 1) % segs
+            f.append([a, (j + 1) * segs + i, (j + 1) * segs + (i + 1) % segs, b][::-1])
+    return [(v, f, col, False)]
+
+
+def make_hat(htop, hy, hx):
+    dome = ellipsoid((hx, hy, htop - 0.045), (0.100, 0.112, 0.085), col=STRAW, top_only=True)
+    brim = cyl((hx, hy, htop - 0.046), (0, 0, 1), 0.20, 0.012, segs=16, side=STRAW, cap=STRAW)
+    band = cyl((hx, hy, htop - 0.052), (0, 0, 1), 0.106, 0.026, segs=16, side=BELT, cap=BELT)
+    return mesh_from("hat", dome + brim + band)
+
+
+def make_belt(arm, body):
+    # belt ring at the waist, sized from the body's own cross-section
+    zs = 0.95
+    pts = [v.co for v in body.data.vertices if abs(v.co.z - zs) < 0.02]
+    xs, ys = [p.x for p in pts], [p.y for p in pts]
+    cx, cy = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
+    rx, ry = (max(xs) - min(xs)) / 2, (max(ys) - min(ys)) / 2
+    # an elliptical tube made of short boxes
+    parts = []
+    n = 20
+    for i in range(n):
+        a0, a1 = 2 * math.pi * i / n, 2 * math.pi * (i + 1) / n
+        pA = (cx + (rx + 0.012) * math.cos(a0), cy + (ry + 0.012) * math.sin(a0))
+        pB = (cx + (rx + 0.012) * math.cos(a1), cy + (ry + 0.012) * math.sin(a1))
+        v = []
+        for (x, y) in (pA, pB):
+            v += [(x, y, zs - 0.03), (x, y, zs + 0.03)]
+        parts.append((v, [[0, 2, 3, 1]], BELT, False))
+    # outer wall only is visible; add inner wall + caps so it is a closed band
+    return mesh_from("belt", parts)
+
+
+def make_axe():
+    """Hatchet in local coords: handle along +Z from -0.10 to 0.62, blade toward +X."""
+    handle = cyl((0, 0, 0.27), (0, 0, 1), 0.024, 0.74, segs=8, side=WOOD, cap=WOOD)
+    zc = 0.58
+    prof = [(-0.055, zc - 0.110), (-0.055, zc + 0.110), (0.040, zc + 0.105), (0.190, zc + 0.185), (0.200, zc - 0.185), (0.040, zc - 0.105)]
+    ty = [0.028, 0.028, 0.024, 0.005, 0.005, 0.024]
+    v = [(x, ty[i], z) for i, (x, z) in enumerate(prof)] + [(x, -ty[i], z) for i, (x, z) in enumerate(prof)]
+    n = len(prof)
+    faces = [list(range(n)), list(range(2 * n - 1, n - 1, -1))]
+    for i in range(n):
+        j = (i + 1) % n
+        faces.append([i, n + i, n + j, j])
+    head = [(v, faces, STEEL, False)]
+    # bright cutting edge: the thin quad between points 3 and 4
+    edge = [([v[3], v[4], v[n + 4], v[n + 3]], [[0, 1, 2, 3], [3, 2, 1, 0]], EDGE, False)]
+    return mesh_from("axe", handle + head + edge)
+
+
+def make_bundle():
+    """Six short logs (2 layers of 3) lying along X; positioned each frame."""
+    parts = []
+    r, L = 0.075, 0.42
+    for k in range(3):
+        parts += cyl(((k - 1) * 2 * r * 0.98, 0, -r * 0.9), (1, 0, 0), r, L, segs=8)
+    for k in range(2):
+        parts += cyl(((k - 0.5) * 2 * r * 0.98, 0, r * 0.9), (1, 0, 0), r, L, segs=8)
+    # a rope band
+    parts += cyl((0, 0, 0.0), (1, 0, 0), r * 2.1, 0.05, segs=10, side=BELT, cap=BELT)
+    return mesh_from("bundle", parts)
+
+
+# ------------------------------------------------------------ style + render
+
+
+def make_materials(objs):
+    bpy = _bpy()
+    from mathutils import Vector
+
+    light = Vector((-0.45, -0.55, 0.70)).normalized()
+    bands = [(0.0, (0.58, 0.62, 0.86)), (0.40, (0.82, 0.84, 0.95)), (0.62, (1.05, 1.0, 0.92))]
+
+    def build(name, mask):
+        m = bpy.data.materials.new(name)
+        m.use_nodes = True
+        nt = m.node_tree
+        nt.nodes.clear()
+        n = nt.nodes
+        at = n.new("ShaderNodeAttribute")
+        at.attribute_name = "Col"
+        out = n.new("ShaderNodeOutputMaterial")
+        em = n.new("ShaderNodeEmission")
+        nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
+        if mask:
+            nt.links.new(at.outputs["Alpha"], em.inputs["Color"])
+            return m
+        hs = n.new("ShaderNodeHueSaturation")
+        hs.inputs["Saturation"].default_value = 1.15
+        nt.links.new(at.outputs["Color"], hs.inputs["Color"])
+        geo = n.new("ShaderNodeNewGeometry")
+        dot = n.new("ShaderNodeVectorMath")
+        dot.operation = "DOT_PRODUCT"
+        dot.inputs[1].default_value = light
+        nt.links.new(geo.outputs["Normal"], dot.inputs[0])
+        half = n.new("ShaderNodeMath")
+        half.operation = "MULTIPLY_ADD"
+        half.inputs[1].default_value = 0.5
+        half.inputs[2].default_value = 0.5
+        nt.links.new(dot.outputs["Value"], half.inputs[0])
+        ramp = n.new("ShaderNodeValToRGB")
+        ramp.color_ramp.interpolation = "CONSTANT"
+        e = ramp.color_ramp.elements
+        e[0].position, e[0].color = bands[0][0], (*bands[0][1], 1)
+        e[1].position, e[1].color = bands[1][0], (*bands[1][1], 1)
+        e2 = e.new(bands[2][0])
+        e2.color = (*bands[2][1], 1)
+        nt.links.new(half.outputs["Value"], ramp.inputs["Fac"])
+        mix = n.new("ShaderNodeMix")
+        mix.data_type = "RGBA"
+        mix.blend_type = "MULTIPLY"
+        mix.inputs["Factor"].default_value = 1.0
+        nt.links.new(hs.outputs["Color"], mix.inputs["A"])
+        nt.links.new(ramp.outputs["Color"], mix.inputs["B"])
+        nt.links.new(mix.outputs["Result"], em.inputs["Color"])
+        return m
+
+    toon, mask = build("toon", False), build("mask", True)
+    for o in objs:
+        o.data.materials.clear()
+        o.data.materials.append(toon)
+    return toon, mask
+
+
+def set_mask(objs, which, toon, mask):
+    for o in objs:
+        o.data.materials[0] = mask if which else toon
+
+
+def setup_scene(samples):
+    bpy = _bpy()
+    from mathutils import Euler, Vector
+
+    sc = bpy.context.scene
+    sc.render.engine = "CYCLES"
+    sc.cycles.device = "CPU"
+    sc.cycles.samples = samples
+    sc.cycles.use_denoising = False
+    sc.render.film_transparent = True
+    sc.render.resolution_x = sc.render.resolution_y = CELL * SS
+    sc.view_settings.view_transform = "Standard"
+    sc.view_settings.look = "None"
+    sc.render.image_settings.file_format = "PNG"
+    sc.render.image_settings.color_mode = "RGBA"
+    ortho = CELL / (FIG_PX / FIG_M)
+    cam = bpy.data.cameras.new("cam")
+    cam.type, cam.ortho_scale = "ORTHO", ortho
+    co = bpy.data.objects.new("cam", cam)
+    bpy.context.collection.objects.link(co)
+    el = math.radians(ELEV)
+    target_z = (FOOT_ROW - CELL / 2) / CELL * ortho / math.cos(el)
+    co.location = Vector((0, -10 * math.cos(el), 10 * math.sin(el) + target_z - 0.0))
+    co.rotation_euler = Euler((math.radians(90) - el, 0, 0))
+    sc.camera = co
+    return sc
+
+
+def main(argv):
+    out = "/tmp/villager"
+    dirs = list(DIRS)
+    anims = list(ANIMS)
+    samples = 12
+    if "--out" in argv:
+        out = argv[argv.index("--out") + 1]
+    if "--dirs" in argv:
+        dirs = argv[argv.index("--dirs") + 1].split(",")
+    if "--anims" in argv:
+        anims = argv[argv.index("--anims") + 1].split(",")
+    if "--samples" in argv:
+        samples = int(argv[argv.index("--samples") + 1])
+    if "--posture" in argv:
+        POSTURE["deg"] = float(argv[argv.index("--posture") + 1])
+    for k in ("sign", "roll"):
+        if f"--axe-{k}" in argv:
+            AXE[k] = float(argv[argv.index(f"--axe-{k}") + 1])
+
+    bpy = _bpy()
+    from mathutils import Euler, Matrix, Quaternion, Vector
+    from PIL import Image
+
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import style
+
+    arm, body = load_rig()
+    htop, hy = colour_body(body, arm)
+    hx = sum(v.co.x for v in body.data.vertices if v.co.z > htop - 0.1) / max(1, sum(1 for v in body.data.vertices if v.co.z > htop - 0.1))
+    arm.rotation_mode = "XYZ"
+    hat, belt, axe, bundle = make_hat(htop, hy, hx), make_belt(arm, body), make_axe(), make_bundle()
+    objs = [body, hat, belt, axe, bundle]
+    toon, mask = make_materials(objs)
+    sc = setup_scene(samples)
+    bones = arm.data.bones
+
+    # Rest-pose attachments: world matrix at rest -> offset in the bone's frame.
+    def rest_offset(bone, world):
+        return bones[bone].matrix_local.inverted() @ world
+
+    head_off = rest_offset("Head", Matrix.Identity(4))
+    belt_off = rest_offset("pelvis", Matrix.Identity(4))
+    b = lambda n: bones[n]
+    knuckle = (b("pinky_01_r").head_local - b("index_01_r").head_local).normalized() * AXE["sign"]
+    grip = b("hand_r").head_local.lerp(b("middle_01_r").head_local, 0.5)
+    zax = knuckle
+    xax = (Vector((0, 0, 1)) - zax * zax.z).normalized() if abs(zax.z) < 0.95 else Vector((1, 0, 0))
+    r = Matrix.Rotation(math.radians(AXE["roll"]), 3, zax)
+    xax = r @ xax
+    yax = zax.cross(xax)
+    rot = Matrix((xax, yax, zax)).transposed().to_4x4()
+    axe_rest = Matrix.Translation(grip) @ rot @ Matrix.Translation((0, 0, -AXE["grip_along"]))
+    axe_off = rest_offset("hand_r", axe_rest)
+
+    def pb_world(name):
+        return arm.matrix_world @ arm.pose.bones[name].matrix
+
+    def place(anim):
+        for o in (hat, belt, axe, bundle):
+            o.hide_render = True
+        hat.hide_render = belt.hide_render = False
+        hat.matrix_world = pb_world("Head") @ head_off
+        belt.matrix_world = pb_world("pelvis") @ belt_off
+        if anim == "chop":
+            axe.hide_render = False
+            axe.matrix_world = pb_world("hand_r") @ axe_off
+        if anim == "carry":
+            bundle.hide_render = False
+            R, L = arm.pose.bones["hand_r"].head, arm.pose.bones["hand_l"].head
+            xv = Vector((L.x - R.x, L.y - R.y, 0)).normalized()
+            zv = Vector((0, 0, 1))
+            yv = zv.cross(xv)
+            m = Matrix((xv, yv, zv)).transposed().to_4x4()
+            m.translation = (R + L) / 2 + Vector((0, 0, -0.01))
+            bundle.matrix_world = arm.matrix_world @ m
+
+    os.makedirs(out, exist_ok=True)
+    report = []
+    for anim in anims:
+        aname, nfr = ANIMS[anim]
+        act = bpy.data.actions[aname]
+        arm.animation_data.action = act
+        if act.slots:
+            arm.animation_data.action_slot = act.slots[0]
+        f0, f1 = act.frame_range
+        span = f1 - f0
+        for d in dirs:
+            arm.rotation_euler = Euler((0, 0, math.radians(DIRS[d])))
+            for i in range(nfr):
+                f = f0 + span * i / nfr
+                sc.frame_set(int(f), subframe=f - int(f))
+                if anim in ("idle", "walk") and POSTURE["deg"]:
+                    for bn in ("spine_01", "spine_02", "spine_03"):
+                        pbn = arm.pose.bones[bn]
+                        pbn.rotation_mode = "QUATERNION"
+                        pbn.rotation_quaternion = pbn.rotation_quaternion @ Quaternion((1, 0, 0), math.radians(POSTURE["deg"] / 3))
+                    bpy.context.view_layer.update()
+                place(anim)
+                bpy.context.view_layer.update()
+                set_mask(objs, 0, toon, mask)
+                sc.render.filepath = f"{out}/_raw.png"
+                bpy.ops.render.render(write_still=True)
+                im = Image.open(f"{out}/_raw.png").convert("RGBA")
+                final = style.downscale(style.outline(im, 2), SS)
+                final.save(f"{out}/{anim}_{d}_{i:02d}.png")
+                if i == 0 and d == "se":
+                    set_mask(objs, 1, toon, mask)
+                    sc.render.filepath = f"{out}/_mask.png"
+                    bpy.ops.render.render(write_still=True)
+                    mk = style.downscale(Image.open(f"{out}/_mask.png").convert("RGB"), SS)
+                    team, band, leaked = style.team_check(final, mk)
+                    ok, gap = style.ground_contact(final, anim)
+                    report.append(f"{anim}: team_px={team} band_px={band} leaked={leaked} ground_gap={gap} height_workers={style.height_in_workers(final, FIG_PX):.2f}")
+                    set_mask(objs, 0, toon, mask)
+    for fn in ("_raw.png", "_mask.png"):
+        p = f"{out}/{fn}"
+        if os.path.exists(p):
+            os.remove(p)
+    open(f"{out}/report.txt", "w").write("\n".join(report) + "\n")
+    print("\n".join(report))
+
+
+if __name__ == "__main__":
+    args = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else sys.argv[1:]
+    if args and args[0] == "fetch":
+        fetch()
+    elif args and args[0] == "render":
+        main(args[1:])
+    else:
+        print(__doc__)

@@ -1,0 +1,52 @@
+# Villager 3D prototype (free tools only)
+
+Status: **prototype**, one unit, not wired into the game. Branch
+`claude/project-thread-c4ekg2` (from `claude/project-thread-3voiha`, which has the
+style layer in `docs/sprite-style.md`). Script: `tools/blender/villager.py`
+(+ `villager_sheet.py` for contact sheets).
+
+## Recipe (zero cost, all CC0)
+
+| Part | Source | Licence |
+|---|---|---|
+| Body + skeleton (1.83 m, realistic proportions) | Quaternius Universal Animation Library 2, "Mannequin" | CC0 |
+| idle, walk | UAL 1 clips `Idle_Loop`, `Walk_Formal_Loop` | CC0 |
+| walk carrying, chop a tree | UAL 2 clips `Walk_Carry_Loop`, `TreeChopping_Loop` | CC0 |
+| Clothes (tunic, trousers, boots, skin, hair) | body faces coloured by region (vertex colours), so they deform with the body | ours |
+| Hat, belt, hatchet, log bundle | primitives built in `villager.py`, follow a bone every frame | ours |
+| Look | emission cel shading + outline + team mask from `style.py` | ours |
+
+Both libraries share the same skeleton (UE mannequin bone names), so **no
+retargeting** is needed. Downloads come from opengameart.org
+(`python tools/blender/villager.py fetch`, cache `$FERRUM_SPRITE_CACHE`, never
+committed). Not usable from this container: itch.io (Quaternius), mocap.cs.cmu.edu,
+archive.org (network policy). CMU mocap would need an extra bone-name retarget; it
+is not needed for the villager.
+
+## Run
+
+```sh
+python3 -m venv ~/venv && ~/venv/bin/pip install bpy pillow numpy
+~/venv/bin/python tools/blender/villager.py fetch
+~/venv/bin/python tools/blender/villager.py render --out /tmp/villager --samples 24   # 8 dirs, ~40 s
+python3 tools/blender/villager_sheet.py /tmp/villager sheet.png idle:* walk:* carry:* chop:*
+python3 tools/blender/villager_sheet.py /tmp/villager g2.png --game 2   # in-game scale
+```
+
+Output: `<anim>_<dir>_<NN>.png`, 160 px cell, feet on row 148, standing figure 104 px
+(1.0 worker), 8 directions (the client mirrors W, so 5 are enough), idle 4 / walk 8 /
+carry 8 / chop 8 frames. `report.txt` has the checks (team pixels, leakage, ground gap).
+
+## Lessons / gotchas
+
+- The UAL 1 FBX clips also animate the armature *object* (yaw, scale); the script
+  drops those channels, otherwise every direction looks the same.
+- The idle/walk clips are hunched; `POSTURE` bends the spine back 12 degrees.
+- Axe grip is derived from the knuckle line of the right hand (`AXE` sign/roll).
+- Game zoom 1 shows a 160 px cell at 1/4 size (TILE 32 = 128/4), zoom 2 at 1/2.
+
+## Open
+
+Wire into the client (new rows: carry, chop), more variety (female mannequin exists in
+the pack), pick/mine/build clips (UAL has `Farm_*`, `Fixing_Kneeling`; mining has no
+clip, would be hand-posed), other units reuse the same body with other clothes/weapons.
