@@ -3,6 +3,7 @@
 //! Owns the window, camera, selection and input; everything that affects the
 //! game goes through `World::issue` as a `Command`, just like the AI.
 
+mod anim;
 mod art;
 mod fx;
 mod platform;

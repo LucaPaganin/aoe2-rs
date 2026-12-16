@@ -4,9 +4,10 @@ use macroquad::prelude::*;
 use realms_sim::data::{BuildingKind, NodeKind, ResourceKind, FARM_FOOD};
 use realms_sim::map::Terrain;
 use realms_sim::math::{TilePos, Vec2 as WPos};
-use realms_sim::world::{Entity, EntityKind, Order, World, CARRY_CAPACITY};
-use realms_sim::{EntityId, UnitKind};
+use realms_sim::world::{Entity, EntityKind, Order, World, CARRY_CAPACITY, DT};
+use realms_sim::UnitKind;
 
+use crate::anim::{self, idle_pose, walk_pose};
 use crate::art::{self, Sprite, MILL_HUB};
 use crate::fx;
 use crate::{Action, Button, Camera, Game, Icon, Mode, MINIMAP, PANEL_H, TOP_BAR};
@@ -17,23 +18,7 @@ const BUTTON_BG: Color = Color::new(0.27, 0.21, 0.14, 1.0);
 const BUTTON_W: f32 = 124.0;
 const BUTTON_H: f32 = 48.0;
 
-/// Per-unit animation state kept by the client (the sim has no facing).
-#[derive(Clone, Copy, Default)]
-pub struct UnitAnim {
-    last: WPos,
-    pub facing_left: bool,
-    /// Facing in eighths of a turn: 0 south (towards the camera), 2 east,
-    /// 4 north, 6 west. Drives the view of sheet-based sprites.
-    pub dir8: u8,
-    /// Smoothed heading, so diagonal path steps and crowd pushes do not make
-    /// the sprite flicker between views.
-    heading: Vec2,
-    pub walk: f32,
-    pub moving: bool,
-    last_hp: f32,
-    /// Seconds of red hit-flash left.
-    pub flash: f32,
-}
+pub use crate::anim::AnimMap;
 
 pub fn player_color(p: Option<u8>) -> Color {
     match p {
@@ -104,10 +89,25 @@ fn draw_sprite(game: &Game, sprite: &Sprite, anchor: WPos, tint: Color, flip: bo
 
 /// Like `draw_sprite`, tilted by `rot` radians (clockwise) around the anchor.
 fn draw_sprite_rot(game: &Game, sprite: &Sprite, anchor: WPos, tint: Color, flip: bool, rot: f32) {
+    draw_sprite_xf(game, sprite, anchor, tint, flip, rot, (1.0, 1.0));
+}
+
+/// Like `draw_sprite_rot`, also scaling the sprite around its anchor (squash
+/// and stretch keep the feet where they are).
+fn draw_sprite_xf(
+    game: &Game,
+    sprite: &Sprite,
+    anchor: WPos,
+    tint: Color,
+    flip: bool,
+    rot: f32,
+    (sx, sy): (f32, f32),
+) {
     let t = game.cam.tile_px();
-    let tl = game
-        .cam
-        .to_screen(WPos::new(anchor.x - sprite.ax, anchor.y - sprite.ay));
+    let tl = game.cam.to_screen(WPos::new(
+        anchor.x - sprite.ax * sx,
+        anchor.y - sprite.ay * sy,
+    ));
     let pivot = game.cam.to_screen(anchor);
     draw_texture_ex(
         &game.art.atlas,
@@ -115,7 +115,7 @@ fn draw_sprite_rot(game: &Game, sprite: &Sprite, anchor: WPos, tint: Color, flip
         tl.y,
         tint,
         DrawTextureParams {
-            dest_size: Some(vec2(sprite.w * t, sprite.h * t)),
+            dest_size: Some(vec2(sprite.w * t * sx, sprite.h * t * sy)),
             source: Some(sprite.src),
             flip_x: flip,
             rotation: rot,
@@ -153,8 +153,10 @@ fn draw_sprite_partial(game: &Game, sprite: &Sprite, anchor: WPos, frac: f32, ti
 }
 
 pub fn draw(game: &mut Game) {
-    update_anims(game);
     let dt = get_frame_time().min(0.1);
+    // How far the sim clock is into the current tick: units are drawn between
+    // their last two tick positions.
+    anim::update(&mut game.anim, &game.world, dt, game.acc / DT);
     let sim_dt = if game.paused || game.world.winner.is_some() {
         0.0
     } else {
@@ -198,61 +200,6 @@ pub fn draw(game: &mut Game) {
     draw_top_bar(game);
     draw_panel(game);
     draw_banner(game);
-}
-
-fn update_anims(game: &mut Game) {
-    let dt = get_frame_time().min(0.1);
-    let world = &game.world;
-    game.anim.retain(|id, _| world.entities.contains_key(id));
-    for e in world.entities.values() {
-        if e.unit_kind().is_none() {
-            continue;
-        }
-        let a = game.anim.entry(e.id).or_insert(UnitAnim {
-            last: e.pos,
-            last_hp: e.hp,
-            ..Default::default()
-        });
-        if a.last_hp > 0.0 && e.hp < a.last_hp - 0.01 {
-            a.flash = 0.18;
-        }
-        a.last_hp = e.hp;
-        a.flash = (a.flash - dt).max(0.0);
-        let dx = e.pos.x - a.last.x;
-        let dy = e.pos.y - a.last.y;
-        let moved = e.pos.distance(a.last);
-        a.moving = moved > 1e-4;
-        let mut face = None;
-        if moved > 1e-3 {
-            face = Some(vec2(dx, dy) / moved);
-        } else if let Order::Attack { target, .. } | Order::Gather { node: target, .. } = e.order {
-            if let Some(t) = world.entities.get(&target) {
-                let d = vec2(t.pos.x - e.pos.x, t.pos.y - e.pos.y);
-                if d.length() > 0.2 {
-                    face = Some(d.normalize());
-                }
-            }
-        }
-        if let Some(f) = face {
-            a.heading = if a.heading == Vec2::ZERO {
-                f
-            } else {
-                a.heading.lerp(f, 0.25)
-            };
-            if a.heading.x.abs() > 0.2 {
-                a.facing_left = a.heading.x < 0.0;
-            }
-            if a.heading.length() > 0.3 {
-                let ang = a.heading.x.atan2(a.heading.y);
-                let d = (ang / std::f32::consts::FRAC_PI_4).round() as i32;
-                a.dir8 = d.rem_euclid(8) as u8;
-            }
-        }
-        if a.moving {
-            a.walk += dt * 9.0;
-        }
-        a.last = e.pos;
-    }
 }
 
 fn draw_terrain(game: &Game) {
@@ -307,6 +254,11 @@ fn on_screen(p: Vec2, margin: f32) -> bool {
         && p.y < screen_height() - PANEL_H + margin * 2.0
 }
 
+/// Where an entity is drawn: units are interpolated between sim ticks.
+fn draw_pos(game: &Game, e: &Entity) -> WPos {
+    game.anim.get(&e.id).map_or(e.pos, |a| a.pos)
+}
+
 fn draw_entities(game: &Game) {
     let cam = &game.cam;
     let t = cam.tile_px();
@@ -329,13 +281,13 @@ fn draw_entities(game: &Game) {
     // Painter's algorithm: flat farms first, then everything by its base line.
     let mut list: Vec<(f32, &Entity, bool)> = real
         .chain(remembered)
-        .filter(|(e, _)| on_screen(cam.to_screen(e.pos), t * 3.0))
+        .filter(|(e, _)| on_screen(cam.to_screen(draw_pos(game, e)), t * 3.0))
         .map(|(e, ghost)| {
             let key = match e.kind {
                 EntityKind::Building(BuildingKind::Farm) => -1.0,
                 EntityKind::Building(_) => (e.rect.y + e.rect.h) as f32 - 0.05,
                 EntityKind::Node(_) => e.pos.y + 0.3,
-                EntityKind::Unit(_) => e.pos.y + 0.3,
+                EntityKind::Unit(_) => draw_pos(game, e).y + 0.3,
             };
             (key, e, ghost)
         })
@@ -347,7 +299,8 @@ fn draw_entities(game: &Game) {
         let selected = game.selection.contains(&e.id);
         match e.kind {
             EntityKind::Unit(_) => {
-                let p = cam.to_screen(WPos::new(e.pos.x, e.pos.y + 0.12));
+                let at = draw_pos(game, e);
+                let p = cam.to_screen(WPos::new(at.x, at.y + 0.12));
                 draw_ellipse(
                     p.x,
                     p.y,
@@ -438,7 +391,7 @@ fn draw_entities(game: &Game) {
         match e.kind {
             EntityKind::Unit(_) => {
                 if selected || e.hp < e.max_hp {
-                    let p = cam.to_screen(e.pos);
+                    let p = cam.to_screen(draw_pos(game, e));
                     bar(
                         p.x - t * 0.25,
                         p.y - t * 0.72,
@@ -626,17 +579,9 @@ fn draw_sails(game: &Game, anchor: WPos, overhang: f32) {
 fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
     let owner = e.owner.unwrap_or(0);
     let anim = game.anim.get(&e.id).copied().unwrap_or_default();
-    let frame = if anim.moving {
-        (anim.walk as i32).rem_euclid(art::WALK_FRAMES as i32) as u8
-    } else {
-        0
-    };
-    let (sprite, flip) = game.art.unit(k, owner, anim.dir8, anim.facing_left, frame);
-    let bob = if anim.moving {
-        (anim.walk * std::f32::consts::PI).sin().abs() * 0.03
-    } else {
-        0.0
-    };
+    let (sprite, flip) = game
+        .art
+        .unit(k, owner, anim.dir8, anim.facing_left, anim.frame());
     // Poses: strikes are driven by the attack cooldown (1 right after a hit,
     // counting down to 0 when ready again); work is a looping swing.
     let dir = if anim.facing_left { -1.0 } else { 1.0 };
@@ -674,18 +619,35 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
     } else if building {
         lean = 0.25 * (time * 10.0 + seed).sin().abs();
     }
-    let rot = lean * dir;
-    let anchor = WPos::new(e.pos.x + lunge * dir, e.pos.y + 0.12 - bob);
+    // Walking and standing get a procedural pose on top of the sheet frame;
+    // work and fighting poses above replace it.
+    let acting = attacking || gathering || building;
+    let pose = if acting {
+        anim::Pose {
+            dy: 0.0,
+            rot: 0.0,
+            sx: 1.0,
+            sy: 1.0,
+        }
+    } else if anim.gait > 0.02 {
+        walk_pose(anim.walk, anim.gait, anim.heading_x())
+    } else {
+        idle_pose(time, seed)
+    };
+    let rot = lean * dir + pose.rot;
+    let pos = anim.pos;
+    let bob = pose.dy;
+    let anchor = WPos::new(pos.x + lunge * dir, pos.y + 0.12 + bob);
     let flash = anim.flash / 0.18;
     let tint = Color::new(1.0, 1.0 - 0.55 * flash, 1.0 - 0.55 * flash, 1.0);
-    draw_sprite_rot(game, sprite, anchor, tint, flip, rot);
+    draw_sprite_xf(game, sprite, anchor, tint, flip, rot, (pose.sx, pose.sy));
 
     if let Some((res, amount)) = e.carrying {
         if amount > 0.5 {
             let t = game.cam.tile_px();
             let p = game
                 .cam
-                .to_screen(WPos::new(e.pos.x - 0.16 * dir, e.pos.y - 0.12 - bob));
+                .to_screen(WPos::new(pos.x - 0.16 * dir, pos.y - 0.12 + bob));
             let s = t * (0.07 + 0.08 * amount / CARRY_CAPACITY);
             draw_circle(p.x, p.y, s + 1.0, Color::new(0.0, 0.0, 0.0, 0.5));
             draw_circle(p.x, p.y, s, resource_color(res));
@@ -1352,9 +1314,6 @@ impl Minimap {
         draw_rectangle_lines(x0, y0, (x1 - x0).max(1.0), (y1 - y0).max(1.0), 1.0, WHITE);
     }
 }
-
-/// Keeps `EntityId` in the public signature used by main.rs.
-pub type AnimMap = std::collections::HashMap<EntityId, UnitAnim>;
 
 fn minimap_terrain(world: &World, t: TilePos, dim: f32) -> Color {
     let c = match world.map.terrain(t) {

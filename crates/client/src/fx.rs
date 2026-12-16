@@ -11,7 +11,7 @@ use realms_sim::math::{TilePos, Vec2 as WPos};
 use realms_sim::world::{Order, World};
 use realms_sim::{Age, EntityId, UnitKind};
 
-use crate::render::AnimMap;
+use crate::anim::AnimMap;
 use crate::sound::Sfx;
 use crate::{Camera, TOP_BAR};
 
