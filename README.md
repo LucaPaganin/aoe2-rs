@@ -50,7 +50,10 @@ cargo run --release -p realms-sim --example headless -- <seed> <minutes>
 The game also builds for WebAssembly and runs in any modern browser, with no
 server: pushes to `main` publish it on GitHub Pages
 (`.github/workflows/pages.yml`, demo at
-<https://lucapaganin.github.io/aoe2-rs/>). To build and serve it locally:
+<https://lucapaganin.github.io/aoe2-rs/>). Every open pull request from this
+repository is also published at `/pr-<number>/` (list at `/previews/`), with
+the link posted as a comment on the PR; the folder disappears when the PR is
+closed. To build and serve it locally:
 
 ```sh
 rustup target add wasm32-unknown-unknown
