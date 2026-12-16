@@ -49,7 +49,9 @@ cargo run --release -p realms-client --example import_sheet -- \
     assets/raw/soldier_e.png assets/units/soldier_e.png
 ```
 
-The tool keys out the magenta (with despill on the edges), finds the 4
+The importer reads PNG only: convert JPEGs first (`magick in.jpg -resize 50%
+assets/raw/soldier_e.png`; halving a 3750 px wide image keeps plenty of detail
+and the repo small). The tool keys out the magenta (with despill on the edges), finds the 4
 figures, scales them all by one factor so the tallest is 104 px, and writes a
 640×160 RGBA PNG: four 160×160 cells at 128 px per tile, the planted foot on
 row 148 and the head centred in the cell. Options: `--frames N`,

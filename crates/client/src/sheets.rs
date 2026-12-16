@@ -46,11 +46,23 @@ impl View {
 }
 
 /// Every sheet that exists. Add a line when a new view is imported.
-pub const SHEETS: &[(UnitKind, View, &[u8])] = &[(
-    UnitKind::Soldier,
-    View::S,
-    include_bytes!("../../../assets/units/soldier_s.png"),
-)];
+pub const SHEETS: &[(UnitKind, View, &[u8])] = &[
+    (
+        UnitKind::Soldier,
+        View::S,
+        include_bytes!("../../../assets/units/soldier_s.png"),
+    ),
+    (
+        UnitKind::Soldier,
+        View::SE,
+        include_bytes!("../../../assets/units/soldier_se.png"),
+    ),
+    (
+        UnitKind::Soldier,
+        View::E,
+        include_bytes!("../../../assets/units/soldier_e.png"),
+    ),
+];
 
 /// Frames of a decoded sheet, recoloured for one player, as RGBA8 at the
 /// atlas resolution (`art::PPU`), each `CELL / 2` px square.
