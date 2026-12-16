@@ -22,6 +22,12 @@ const BUTTON_H: f32 = 48.0;
 pub struct UnitAnim {
     last: WPos,
     pub facing_left: bool,
+    /// Facing in eighths of a turn: 0 south (towards the camera), 2 east,
+    /// 4 north, 6 west. Drives the view of sheet-based sprites.
+    pub dir8: u8,
+    /// Smoothed heading, so diagonal path steps and crowd pushes do not make
+    /// the sprite flicker between views.
+    heading: Vec2,
     pub walk: f32,
     pub moving: bool,
     last_hp: f32,
@@ -213,15 +219,33 @@ fn update_anims(game: &mut Game) {
         a.last_hp = e.hp;
         a.flash = (a.flash - dt).max(0.0);
         let dx = e.pos.x - a.last.x;
+        let dy = e.pos.y - a.last.y;
         let moved = e.pos.distance(a.last);
         a.moving = moved > 1e-4;
-        if dx.abs() > 1e-3 {
-            a.facing_left = dx < 0.0;
+        let mut face = None;
+        if moved > 1e-3 {
+            face = Some(vec2(dx, dy) / moved);
         } else if let Order::Attack { target, .. } | Order::Gather { node: target, .. } = e.order {
             if let Some(t) = world.entities.get(&target) {
-                if (t.pos.x - e.pos.x).abs() > 0.2 {
-                    a.facing_left = t.pos.x < e.pos.x;
+                let d = vec2(t.pos.x - e.pos.x, t.pos.y - e.pos.y);
+                if d.length() > 0.2 {
+                    face = Some(d.normalize());
                 }
+            }
+        }
+        if let Some(f) = face {
+            a.heading = if a.heading == Vec2::ZERO {
+                f
+            } else {
+                a.heading.lerp(f, 0.25)
+            };
+            if a.heading.x.abs() > 0.2 {
+                a.facing_left = a.heading.x < 0.0;
+            }
+            if a.heading.length() > 0.3 {
+                let ang = a.heading.x.atan2(a.heading.y);
+                let d = (ang / std::f32::consts::FRAC_PI_4).round() as i32;
+                a.dir8 = d.rem_euclid(8) as u8;
             }
         }
         if a.moving {
@@ -607,7 +631,7 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
     } else {
         0
     };
-    let sprite = &game.art.units[&(k, owner, frame)];
+    let (sprite, flip) = game.art.unit(k, owner, anim.dir8, anim.facing_left, frame);
     let bob = if anim.moving {
         (anim.walk * std::f32::consts::PI).sin().abs() * 0.03
     } else {
@@ -654,7 +678,7 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
     let anchor = WPos::new(e.pos.x + lunge * dir, e.pos.y + 0.12 - bob);
     let flash = anim.flash / 0.18;
     let tint = Color::new(1.0, 1.0 - 0.55 * flash, 1.0 - 0.55 * flash, 1.0);
-    draw_sprite_rot(game, sprite, anchor, tint, anim.facing_left, rot);
+    draw_sprite_rot(game, sprite, anchor, tint, flip, rot);
 
     if let Some((res, amount)) = e.carrying {
         if amount > 0.5 {
@@ -672,7 +696,8 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
 /// Fallen units: topple backwards, lie still, then fade out.
 fn draw_corpses(game: &Game) {
     for c in &game.fx.corpses {
-        let sprite = &game.art.units[&(c.kind, c.owner, 0)];
+        let side = if c.flip { 6 } else { 2 };
+        let (sprite, _) = game.art.unit(c.kind, c.owner, side, c.flip, 0);
         let fall = (c.age / 0.35).clamp(0.0, 1.0);
         let eased = 1.0 - (1.0 - fall) * (1.0 - fall);
         let fade_start = 2.2;
@@ -917,7 +942,7 @@ fn order_text(o: &Order) -> &'static str {
 
 fn portrait(game: &Game, e: &Entity) -> Option<Sprite> {
     match e.kind {
-        EntityKind::Unit(k) => game.art.units.get(&(k, e.owner.unwrap_or(0), 0)).copied(),
+        EntityKind::Unit(k) => Some(*game.art.unit(k, e.owner.unwrap_or(0), 0, false, 0).0),
         EntityKind::Building(k) => game.art.buildings.get(&(k, e.owner.unwrap_or(0))).copied(),
         EntityKind::Node(k) => Some(*game.art.node(k, e.id.0)),
     }
@@ -1086,7 +1111,7 @@ fn draw_panel(game: &mut Game) {
             for k in UnitKind::ALL {
                 let n = many.iter().filter(|e| e.unit_kind() == Some(k)).count();
                 if n > 0 {
-                    let s = game.art.units[&(k, game.me, 0)];
+                    let s = *game.art.unit(k, game.me, 0, false, 0).0;
                     draw_icon(game, &s, ix, iy, 48.0);
                     shadow_text(&format!("x{n}"), ix + 34.0, iy + 48.0, 20.0, WHITE);
                     ix += 80.0;
@@ -1129,7 +1154,7 @@ fn draw_panel(game: &mut Game) {
         );
         let icon = b.icon.and_then(|ic| match ic {
             Icon::Building(k) => game.art.buildings.get(&(k, game.me)).copied(),
-            Icon::Unit(k) => game.art.units.get(&(k, game.me, 0)).copied(),
+            Icon::Unit(k) => Some(*game.art.unit(k, game.me, 0, false, 0).0),
         });
         let text_x = if let Some(s) = icon {
             draw_icon(game, &s, r.x + 3.0, r.y + 4.0, 40.0);

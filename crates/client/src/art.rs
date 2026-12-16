@@ -10,6 +10,8 @@ use realms_sim::math::TilePos;
 use realms_sim::world::World;
 use realms_sim::UnitKind;
 
+use crate::sheets::{self, View};
+
 /// Atlas pixels per tile.
 pub const PPU: f32 = 64.0;
 /// Supersampling factor while painting.
@@ -281,6 +283,21 @@ impl Packer {
     fn add(&mut self, canvas: Canvas, ax: f32, ay: f32) -> Sprite {
         let (wt, ht) = (canvas.w_tiles, canvas.h_tiles);
         let (w, h, px) = canvas.into_rgba8();
+        self.place(w, h, &px, wt, ht, ax, ay)
+    }
+
+    /// Adds ready-made RGBA8 pixels (`w`×`h`) as a sprite of `wt`×`ht` tiles.
+    #[allow(clippy::too_many_arguments)]
+    fn place(
+        &mut self,
+        w: usize,
+        h: usize,
+        px: &[u8],
+        wt: f32,
+        ht: f32,
+        ax: f32,
+        ay: f32,
+    ) -> Sprite {
         if self.x + w + 2 > self.size {
             self.x = 1;
             self.y += self.row_h + 2;
@@ -313,6 +330,10 @@ pub struct Art {
     pub stone: Vec<Sprite>,
     pub buildings: HashMap<(BuildingKind, u8), Sprite>,
     pub units: HashMap<(UnitKind, u8, u8), Sprite>,
+    /// Sheet-based units (`sheets.rs`): (kind, player, view, frame).
+    pub sheet_units: HashMap<(UnitKind, u8, View, u8), Sprite>,
+    /// Walk frames per (kind, view) sheet.
+    pub sheet_frames: HashMap<(UnitKind, View), u8>,
     pub icons: HashMap<ResourceKind, Sprite>,
 }
 
@@ -332,11 +353,25 @@ impl Art {
             .collect();
         let mut buildings = HashMap::new();
         let mut units = HashMap::new();
+        let mut sheet_units = HashMap::new();
+        let mut sheet_frames = HashMap::new();
         for player in 0..2u8 {
             let pc = player_rgb(player);
             for kind in BuildingKind::ALL {
                 let (canvas, overhang) = paint_building(kind, pc);
                 buildings.insert((kind, player), p.add(canvas, 0.0, overhang));
+            }
+            for &(kind, view, png) in sheets::SHEETS {
+                let half = sheets::CELL / 2;
+                let size = sheets::CELL as f32 / sheets::SHEET_PPU;
+                // Anchor a bit above the feet, like the painted units.
+                let (ax, ay) = (size / 2.0, sheets::FOOT_Y / sheets::SHEET_PPU - 0.12);
+                let frames = sheets::frames(png, player);
+                sheet_frames.insert((kind, view), frames.len() as u8);
+                for (frame, px) in frames.iter().enumerate() {
+                    let sprite = p.place(half, half, px, size, size, ax, ay);
+                    sheet_units.insert((kind, player, view, frame as u8), sprite);
+                }
             }
             for kind in UnitKind::ALL {
                 for frame in 0..WALK_FRAMES {
@@ -361,7 +396,38 @@ impl Art {
             stone,
             buildings,
             units,
+            sheet_units,
+            sheet_frames,
             icons,
+        }
+    }
+
+    /// The sprite for a unit facing `dir8` (eighths of a turn, 0 = south,
+    /// 2 = east, 6 = west) and whether to mirror it. Units with sheets use the
+    /// closest view that exists; the rest use the painted side view, mirrored
+    /// when `facing_left`.
+    pub fn unit(
+        &self,
+        kind: UnitKind,
+        player: u8,
+        dir8: u8,
+        facing_left: bool,
+        frame: u8,
+    ) -> (&Sprite, bool) {
+        let (want, flip) = View::from_dir8(dir8);
+        let best = View::ALL
+            .into_iter()
+            .filter(|v| self.sheet_frames.contains_key(&(kind, *v)))
+            .min_by_key(|v| (*v as i32 - want as i32).abs());
+        match best {
+            Some(view) => {
+                let n = self.sheet_frames[&(kind, view)].max(1);
+                // Front and back views are never mirrored: it would swap the
+                // hands every time the unit turns.
+                let flip = flip && !matches!(view, View::S | View::N);
+                (&self.sheet_units[&(kind, player, view, frame % n)], flip)
+            }
+            None => (&self.units[&(kind, player, frame)], facing_left),
         }
     }
 
@@ -1386,4 +1452,60 @@ fn paint_ram(pc: C, frame: u8) -> Canvas {
         }
     }
     c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Lays canvases side by side on white, scaled up `up` times with
+    /// nearest-neighbour, bottom-aligned, and writes them as a PNG.
+    fn write_sketch(canvases: Vec<Canvas>, up: usize, path: &str) {
+        let frames: Vec<_> = canvases.into_iter().map(Canvas::into_rgba8).collect();
+        let cell_w = frames.iter().map(|f| f.0).max().unwrap_or(1);
+        let cell_h = frames.iter().map(|f| f.1).max().unwrap_or(1);
+        let pad = 8;
+        let (w, h) = ((cell_w + pad) * frames.len() * up, (cell_h + pad) * up);
+        let mut img = Image::gen_image_color(w as u16, h as u16, WHITE);
+        let data = img.get_image_data_mut();
+        for (i, (fw, fh, px)) in frames.iter().enumerate() {
+            let x0 = (i * (cell_w + pad) + pad / 2 + (cell_w - fw) / 2) * up;
+            let y0 = (pad / 2 + cell_h - fh) * up;
+            for y in 0..fh * up {
+                for x in 0..fw * up {
+                    let s = ((y / up) * fw + x / up) * 4;
+                    let a = px[s + 3] as f32 / 255.0;
+                    let c = |k: usize| (px[s + k] as f32 * a + 255.0 * (1.0 - a)) as u8;
+                    // `export_png` writes rows bottom-up.
+                    data[(h - 1 - (y0 + y)) * w + x0 + x] = [c(0), c(1), c(2), 255];
+                }
+            }
+        }
+        img.export_png(path);
+    }
+
+    /// Writes the painted art (player 0) to `assets/sketches/` as shape
+    /// references for generated sprites: `unit_<kind>.png` with the 4 walk
+    /// frames, `building_<kind>.png` with one building. Run with
+    /// `cargo test -p realms-client --release dump_sketches -- --ignored`.
+    #[test]
+    #[ignore]
+    fn dump_sketches() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/sketches");
+        std::fs::create_dir_all(dir).unwrap();
+        let pc = player_rgb(0);
+        let file = |kind: &str, name: &str| {
+            format!("{dir}/{kind}_{}.png", name.to_lowercase().replace(' ', ""))
+        };
+        for kind in UnitKind::ALL {
+            let frames = (0..WALK_FRAMES)
+                .map(|f| paint_unit(kind, pc, f).0)
+                .collect();
+            write_sketch(frames, 6, &file("unit", kind.stats().name));
+        }
+        for kind in BuildingKind::ALL {
+            let canvas = paint_building(kind, pc).0;
+            write_sketch(vec![canvas], 3, &file("building", kind.stats().name));
+        }
+    }
 }

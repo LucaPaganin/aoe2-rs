@@ -1,0 +1,224 @@
+//! Hand-made (or AI-assisted) unit sprite sheets that replace the procedural
+//! painters in `art.rs` where they exist. Format and pipeline: `docs/sprites.md`.
+//!
+//! Sheets are normalized by `examples/import_sheet.rs`: one row of walk
+//! frames, `CELL`×`CELL` px cells at `SHEET_PPU`, feet on row `FOOT_Y`,
+//! team colour painted as saturated blue. They are embedded in the binary
+//! (`include_bytes!`) so the browser build needs no file access.
+
+use macroquad::prelude::*;
+use realms_sim::UnitKind;
+
+use crate::art::{player_rgb, C};
+
+/// Sheet pixels per tile (the atlas uses `art::PPU`, half of this).
+pub const SHEET_PPU: f32 = 128.0;
+pub const CELL: usize = 160;
+pub const FOOT_Y: f32 = 148.0;
+
+/// The five drawn views; the three west-facing ones are mirrors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum View {
+    S,
+    SE,
+    E,
+    NE,
+    N,
+}
+
+impl View {
+    pub const ALL: [View; 5] = [View::S, View::SE, View::E, View::NE, View::N];
+
+    /// View and horizontal flip for a facing in eighths of a turn
+    /// (0 = south/towards the camera, counter-clockwise on screen: 2 = east).
+    pub fn from_dir8(d: u8) -> (View, bool) {
+        match d % 8 {
+            0 => (View::S, false),
+            1 => (View::SE, false),
+            2 => (View::E, false),
+            3 => (View::NE, false),
+            4 => (View::N, false),
+            5 => (View::NE, true),
+            6 => (View::E, true),
+            _ => (View::SE, true),
+        }
+    }
+}
+
+/// Every sheet that exists. Add a line when a new view is imported.
+pub const SHEETS: &[(UnitKind, View, &[u8])] = &[
+    (
+        UnitKind::Soldier,
+        View::S,
+        include_bytes!("../../../assets/units/soldier_s.png"),
+    ),
+    (
+        UnitKind::Soldier,
+        View::SE,
+        include_bytes!("../../../assets/units/soldier_se.png"),
+    ),
+    (
+        UnitKind::Soldier,
+        View::E,
+        include_bytes!("../../../assets/units/soldier_e.png"),
+    ),
+    (
+        UnitKind::Soldier,
+        View::NE,
+        include_bytes!("../../../assets/units/soldier_ne.png"),
+    ),
+    (
+        UnitKind::Soldier,
+        View::N,
+        include_bytes!("../../../assets/units/soldier_n.png"),
+    ),
+];
+
+/// Frames of a decoded sheet, recoloured for one player, as RGBA8 at the
+/// atlas resolution (`art::PPU`), each `CELL / 2` px square.
+pub fn frames(png: &[u8], player: u8) -> Vec<Vec<u8>> {
+    let img = Image::from_file_with_format(png, Some(ImageFormat::Png)).expect("bad sprite sheet");
+    let (w, h) = (img.width as usize, img.height as usize);
+    assert_eq!(h, CELL, "sheet height must be {CELL}");
+    let team = player_rgb(player);
+    let px: Vec<C> = img
+        .get_image_data()
+        .iter()
+        .map(|p| {
+            let c = [
+                p[0] as f32 / 255.0,
+                p[1] as f32 / 255.0,
+                p[2] as f32 / 255.0,
+                p[3] as f32 / 255.0,
+            ];
+            recolor(c, team)
+        })
+        .collect();
+    let half = CELL / 2;
+    (0..w / CELL)
+        .map(|f| {
+            let mut out = vec![0u8; half * half * 4];
+            for y in 0..half {
+                for x in 0..half {
+                    // 2x2 box filter with premultiplied alpha.
+                    let mut acc = [0.0f32; 4];
+                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                        let p = px[(y * 2 + dy) * w + f * CELL + x * 2 + dx];
+                        for i in 0..3 {
+                            acc[i] += p[i] * p[3];
+                        }
+                        acc[3] += p[3];
+                    }
+                    let o = (y * half + x) * 4;
+                    if acc[3] > 0.0 {
+                        for i in 0..3 {
+                            out[o + i] = ((acc[i] / acc[3]).clamp(0.0, 1.0) * 255.0).round() as u8;
+                        }
+                    }
+                    out[o + 3] = (acc[3] / 4.0 * 255.0).round() as u8;
+                }
+            }
+            out
+        })
+        .collect()
+}
+
+fn rgb_to_hsv(c: C) -> (f32, f32, f32) {
+    let max = c[0].max(c[1]).max(c[2]);
+    let min = c[0].min(c[1]).min(c[2]);
+    let d = max - min;
+    let h = if d <= 0.0 {
+        0.0
+    } else if max == c[0] {
+        60.0 * ((c[1] - c[2]) / d).rem_euclid(6.0)
+    } else if max == c[1] {
+        60.0 * ((c[2] - c[0]) / d + 2.0)
+    } else {
+        60.0 * ((c[0] - c[1]) / d + 4.0)
+    };
+    (h, if max > 0.0 { d / max } else { 0.0 }, max)
+}
+
+fn hsv_to_rgb(h: f32, s: f32, v: f32, a: f32) -> C {
+    let c = v * s;
+    let hp = h.rem_euclid(360.0) / 60.0;
+    let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
+    let (r, g, b) = match hp as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = v - c;
+    [r + m, g + m, b + m, a]
+}
+
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Swaps the sheet's team blue (hue ~200-245°, clearly saturated) for the
+/// player's colour, keeping shading. Grey steel and outlines stay untouched.
+pub fn recolor(c: C, team: C) -> C {
+    if c[3] <= 0.0 {
+        return c;
+    }
+    let (h, s, v) = rgb_to_hsv(c);
+    let hue_w = 1.0 - smoothstep(22.0, 40.0, (h - 222.0).abs());
+    let w = hue_w * smoothstep(0.22, 0.38, s) * smoothstep(0.08, 0.18, v);
+    if w <= 0.0 {
+        return c;
+    }
+    let (th, ts, tv) = rgb_to_hsv(team);
+    // Reference brightness/saturation of the sheet's team blue.
+    let (ref_s, ref_v) = (0.72, 0.85);
+    let new = hsv_to_rgb(
+        th,
+        (s * ts / ref_s).clamp(0.0, 1.0),
+        (v * tv / ref_v).clamp(0.0, 1.0),
+        c[3],
+    );
+    [
+        c[0] + (new[0] - c[0]) * w,
+        c[1] + (new[1] - c[1]) * w,
+        c[2] + (new[2] - c[2]) * w,
+        c[3],
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn west_views_mirror_east_ones() {
+        assert_eq!(View::from_dir8(6), (View::E, true));
+        assert_eq!(View::from_dir8(2), (View::E, false));
+        assert_eq!(View::from_dir8(4), (View::N, false));
+        assert_eq!(View::from_dir8(8), (View::S, false));
+    }
+
+    #[test]
+    fn recolor_touches_blue_only() {
+        let red = player_rgb(1);
+        let steel = [0.62, 0.64, 0.68, 1.0];
+        assert_eq!(recolor(steel, red), steel);
+        let skin = [0.89, 0.70, 0.55, 1.0];
+        assert_eq!(recolor(skin, red), skin);
+        let blue = [0.24, 0.45, 0.85, 1.0];
+        let out = recolor(blue, red);
+        assert!(out[0] > out[2], "blue should turn red: {out:?}");
+    }
+
+    #[test]
+    fn sheets_decode() {
+        for &(_, _, png) in SHEETS {
+            let f = frames(png, 1);
+            assert_eq!(f.len(), 4);
+            assert!(f[0].chunks(4).any(|p| p[3] > 200));
+        }
+    }
+}
