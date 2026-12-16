@@ -27,6 +27,12 @@ const SEPARATION_REACH: f32 = 0.7;
 const VISION_INTERVAL: u64 = 4;
 /// How far a gatherer looks for a new node when its current one runs out.
 const NODE_SEARCH_RADIUS: f32 = 10.0;
+/// How far a worker looks for the next construction after finishing one.
+const SITE_SEARCH_RADIUS: f32 = 12.0;
+/// Workers within this distance of a town hall answer its alarm.
+const ALARM_RADIUS: f32 = 16.0;
+/// How far a worker runs from an attacker.
+const FLEE_DISTANCE: f32 = 6.0;
 
 pub type PlayerId = u8;
 
@@ -41,6 +47,8 @@ pub struct Player {
     pub techs: BTreeSet<Tech>,
     /// Combined effect of `techs`, kept in sync when research finishes.
     pub mods: Modifiers,
+    /// Exhausted farms are rebuilt automatically (paying the farm's cost).
+    pub auto_reseed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +85,10 @@ pub enum Order {
     Garrison {
         building: EntityId,
     },
+    /// Stay next to a friendly unit.
+    Follow {
+        target: EntityId,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -106,6 +118,16 @@ pub struct Entity {
     pub queue: VecDeque<UnitKind>,
     pub train_timer: f32,
     pub rally: Option<Vec2>,
+    /// What the rally point was set on, if anything: new workers go straight
+    /// to work on it instead of just walking there.
+    pub rally_target: Option<RallyTarget>,
+    /// Orders queued with Shift, started one by one when the current one ends.
+    pub next_orders: VecDeque<Order>,
+    /// The last node a worker gathered from (node, resource, node position),
+    /// so it can go back to it after building something.
+    pub last_gather: Option<(EntityId, ResourceKind, Vec2)>,
+    /// Order to go back to when the alarm is over.
+    pub resume: Option<Order>,
     /// Research in progress (at most one per building) and its elapsed seconds.
     pub research: Option<(Research, f32)>,
     /// Units sheltering inside (towers, town halls).
@@ -134,6 +156,10 @@ impl Entity {
             queue: VecDeque::new(),
             train_timer: 0.0,
             rally: None,
+            rally_target: None,
+            next_orders: VecDeque::new(),
+            last_gather: None,
+            resume: None,
             research: None,
             garrison: Vec::new(),
             amount: 0.0,
@@ -193,6 +219,23 @@ impl Entity {
         self.path.clear();
         self.path_goal = None;
     }
+}
+
+/// Something a rally point was placed on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RallyTarget {
+    /// A resource node or own farm: new workers gather `resource` from it (or
+    /// from the nearest node of the same kind once it is gone).
+    Gather {
+        node: EntityId,
+        resource: ResourceKind,
+    },
+    /// An own construction site: new workers help build it.
+    Build { site: EntityId },
+    /// An own finished building with room inside: new units garrison in it.
+    Garrison { building: EntityId },
+    /// An own unit: new units follow it.
+    Follow { unit: EntityId },
 }
 
 /// Short-lived visual hint (an attack) for the renderer.
@@ -265,6 +308,25 @@ pub enum Command {
     Ungarrison {
         building: EntityId,
     },
+    /// Shift-queue a unit command: units that are busy do it after what they
+    /// are doing (and after earlier queued orders), idle units start at once.
+    Queue {
+        command: Box<Command>,
+    },
+    /// Ring the alarm at a town hall: nearby workers shelter in the closest
+    /// buildings with room and remember what they were doing.
+    Alarm {
+        building: EntityId,
+    },
+    /// End the alarm: sheltered workers near the town hall come out and go
+    /// back to work.
+    AllClear {
+        building: EntityId,
+    },
+    /// Turn automatic farm rebuilding on or off.
+    SetAutoReseed {
+        on: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -301,6 +363,8 @@ pub struct World {
     next_id: u32,
     /// Units that reached a garrison target this tick: (unit, building).
     entering: Vec<(EntityId, EntityId)>,
+    /// Set while a [`Command::Queue`] is being applied.
+    queueing: bool,
 }
 
 impl World {
@@ -316,6 +380,7 @@ impl World {
                 age: Age::Dawn,
                 techs: BTreeSet::new(),
                 mods: Modifiers::default(),
+                auto_reseed: true,
             })
             .collect();
         let vision = (0..player_names.len())
@@ -331,6 +396,7 @@ impl World {
             vision,
             log: None,
             entering: Vec::new(),
+            queueing: false,
             next_id: 1,
         }
     }
@@ -643,17 +709,12 @@ impl World {
 
     /// Nearest own finished farm within `radius` that nobody is working.
     pub fn find_free_farm(&self, player: PlayerId, pos: Vec2, radius: f32) -> Option<EntityId> {
-        let taken = |farm: EntityId| {
-            self.entities
-                .values()
-                .any(|u| matches!(u.order, Order::Gather { node, .. } if node == farm))
-        };
         self.entities
             .values()
             .filter(|e| e.building_kind() == Some(BuildingKind::Farm))
             .filter(|e| self.gatherable(player, e).is_some())
             .map(|e| (e.pos.distance(pos), e.id))
-            .filter(|(d, id)| *d <= radius && !taken(*id))
+            .filter(|(d, id)| *d <= radius && !self.farm_taken(*id))
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, id)| id)
     }
@@ -822,9 +883,9 @@ impl World {
                     } else {
                         Order::Move { target: spot }
                     };
-                    let e = self.entities.get_mut(&id).unwrap();
-                    e.set_order(order);
-                    e.pace = pace;
+                    if self.give_order(id, order) {
+                        self.entities.get_mut(&id).unwrap().pace = pace;
+                    }
                 }
             }
             Command::Attack { units, target } => {
@@ -841,13 +902,13 @@ impl World {
                     return Err(CommandError::InvalidTarget);
                 }
                 for id in units {
-                    self.entities
-                        .get_mut(&id)
-                        .unwrap()
-                        .set_order(Order::Attack {
+                    self.give_order(
+                        id,
+                        Order::Attack {
                             target,
                             resume: None,
-                        });
+                        },
+                    );
                 }
             }
             Command::Gather { units, node } => {
@@ -861,14 +922,14 @@ impl World {
                     .and_then(|n| self.gatherable(player, n))
                     .ok_or(CommandError::InvalidTarget)?;
                 for id in units {
-                    self.entities
-                        .get_mut(&id)
-                        .unwrap()
-                        .set_order(Order::Gather {
+                    self.give_order(
+                        id,
+                        Order::Gather {
                             node,
                             resource,
                             returning: false,
-                        });
+                        },
+                    );
                 }
             }
             Command::Build { units, kind, tile } => {
@@ -890,10 +951,7 @@ impl World {
                     .spawn_building(player, kind, tile, false)
                     .expect("placement checked above");
                 for id in units {
-                    self.entities
-                        .get_mut(&id)
-                        .unwrap()
-                        .set_order(Order::Build { site });
+                    self.give_order(id, Order::Build { site });
                 }
             }
             Command::Construct { units, site } => {
@@ -908,10 +966,7 @@ impl World {
                     return Err(CommandError::InvalidTarget);
                 }
                 for id in units {
-                    self.entities
-                        .get_mut(&id)
-                        .unwrap()
-                        .set_order(Order::Build { site });
+                    self.give_order(id, Order::Build { site });
                 }
             }
             Command::Garrison { units, building } => {
@@ -928,10 +983,7 @@ impl World {
                     return Err(CommandError::InvalidTarget);
                 }
                 for id in units {
-                    self.entities
-                        .get_mut(&id)
-                        .unwrap()
-                        .set_order(Order::Garrison { building });
+                    self.give_order(id, Order::Garrison { building });
                 }
             }
             Command::Ungarrison { building } => {
@@ -1043,12 +1095,14 @@ impl World {
                     .refund(&unit.stats().cost);
             }
             Command::SetRally { building, pos } => {
-                let b = self
-                    .entities
-                    .get_mut(&building)
+                self.entities
+                    .get(&building)
                     .filter(|b| b.owner == Some(player) && b.building_kind().is_some())
                     .ok_or(CommandError::InvalidTarget)?;
+                let target = self.rally_target_at(player, pos);
+                let b = self.entities.get_mut(&building).unwrap();
                 b.rally = Some(pos);
+                b.rally_target = target;
             }
             Command::Stop { units } => {
                 let units = self.own_units(player, &units, false);
@@ -1056,11 +1110,153 @@ impl World {
                     return Err(CommandError::NoValidUnits);
                 }
                 for id in units {
-                    self.entities.get_mut(&id).unwrap().set_order(Order::Idle);
+                    self.give_order(id, Order::Idle);
                 }
+            }
+            Command::Queue { command } => {
+                let queueable = matches!(
+                    *command,
+                    Command::Move { .. }
+                        | Command::AttackMove { .. }
+                        | Command::Attack { .. }
+                        | Command::Gather { .. }
+                        | Command::Build { .. }
+                        | Command::Construct { .. }
+                        | Command::Garrison { .. }
+                );
+                if !queueable {
+                    return Err(CommandError::InvalidTarget);
+                }
+                self.queueing = true;
+                let result = self.issue_inner(player, *command);
+                self.queueing = false;
+                return result;
+            }
+            Command::Alarm { building } => {
+                let centre = self.alarm_bell(player, building)?;
+                self.ring_alarm(player, centre);
+            }
+            Command::AllClear { building } => {
+                let centre = self.alarm_bell(player, building)?;
+                self.all_clear(player, centre);
+            }
+            Command::SetAutoReseed { on } => {
+                self.players[player as usize].auto_reseed = on;
             }
         }
         Ok(())
+    }
+
+    /// Gives `order` to unit `id`, or appends it to the unit's queue while a
+    /// [`Command::Queue`] is applied and the unit is busy. Returns whether the
+    /// order started now.
+    fn give_order(&mut self, id: EntityId, order: Order) -> bool {
+        let queueing = self.queueing;
+        let e = self.entities.get_mut(&id).unwrap();
+        if queueing && (e.order != Order::Idle || !e.next_orders.is_empty()) {
+            e.next_orders.push_back(order);
+            return false;
+        }
+        e.next_orders.clear();
+        e.resume = None;
+        e.set_order(order);
+        true
+    }
+
+    /// Centre of `building` if it is an own finished town hall.
+    fn alarm_bell(&self, player: PlayerId, building: EntityId) -> Result<Vec2, CommandError> {
+        self.entities
+            .get(&building)
+            .filter(|b| {
+                b.owner == Some(player)
+                    && b.alive()
+                    && b.is_complete()
+                    && b.building_kind() == Some(BuildingKind::TownHall)
+            })
+            .map(|b| b.rect.center())
+            .ok_or(CommandError::InvalidTarget)
+    }
+
+    /// Sends own workers near `centre` to the nearest own buildings with room.
+    fn ring_alarm(&mut self, player: PlayerId, centre: Vec2) {
+        // Free places per shelter, in id order for determinism.
+        let mut shelters: Vec<(EntityId, Rect, usize)> = self
+            .entities
+            .values()
+            .filter(|b| b.owner == Some(player) && b.alive() && b.is_complete())
+            .filter_map(|b| {
+                let cap = b.building_kind()?.stats().garrison;
+                let d = b.rect.dist_to_point(centre);
+                (cap > b.garrison.len() && d <= ALARM_RADIUS + 8.0).then_some((
+                    b.id,
+                    b.rect,
+                    cap - b.garrison.len(),
+                ))
+            })
+            .collect();
+        let workers: Vec<(EntityId, Vec2)> = self
+            .entities
+            .values()
+            .filter(|u| u.owner == Some(player) && u.unit_kind() == Some(UnitKind::Worker))
+            .filter(|u| u.pos.distance(centre) <= ALARM_RADIUS)
+            .filter(|u| !matches!(u.order, Order::Garrison { .. }))
+            .map(|u| (u.id, u.pos))
+            .collect();
+        // Places already promised to workers walking in.
+        for (b, _, free) in shelters.iter_mut() {
+            let coming = self
+                .entities
+                .values()
+                .filter(|u| u.order == Order::Garrison { building: *b })
+                .count();
+            *free = free.saturating_sub(coming);
+        }
+        for (id, pos) in workers {
+            let best = shelters
+                .iter_mut()
+                .filter(|(_, _, free)| *free > 0)
+                .min_by(|a, b| a.1.dist_to_point(pos).total_cmp(&b.1.dist_to_point(pos)));
+            let Some((building, _, free)) = best else {
+                break;
+            };
+            *free -= 1;
+            let building = *building;
+            let u = self.entities.get_mut(&id).unwrap();
+            let current = u.order;
+            u.set_order(Order::Garrison { building });
+            if current != Order::Idle {
+                u.resume = Some(current);
+            }
+        }
+    }
+
+    /// Lets workers out of own buildings near `centre` and sends anyone still
+    /// on the way back to work.
+    fn all_clear(&mut self, player: PlayerId, centre: Vec2) {
+        let shelters: Vec<EntityId> = self
+            .entities
+            .values()
+            .filter(|b| b.owner == Some(player) && b.building_kind().is_some())
+            .filter(|b| b.rect.dist_to_point(centre) <= ALARM_RADIUS + 8.0)
+            .filter(|b| {
+                b.garrison
+                    .iter()
+                    .any(|u| u.unit_kind() == Some(UnitKind::Worker))
+            })
+            .map(|b| b.id)
+            .collect();
+        for id in shelters {
+            let mut b = self.entities.remove(&id).unwrap();
+            self.release_garrison(&mut b);
+            self.entities.insert(id, b);
+        }
+        for u in self.entities.values_mut() {
+            if u.owner == Some(player) && matches!(u.order, Order::Garrison { .. }) {
+                if let Some(order) = u.resume.take() {
+                    u.set_order(order);
+                }
+            }
+        }
     }
 
     // ------------------------------------------------------------------
@@ -1394,7 +1590,11 @@ impl World {
             let Some(t) = spot else { continue };
             taken.push(t);
             u.pos = t.center();
-            u.set_order(Order::Idle);
+            let next = u.resume.take().unwrap_or(Order::Idle);
+            u.set_order(next);
+            if next == Order::Idle {
+                u.next_orders.clear();
+            }
             self.entities.insert(u.id, u);
         }
     }
@@ -1425,7 +1625,9 @@ impl World {
         }
         let Some((_, target)) = best else { return };
         let arrows = 1 + e.garrison.len();
+        let flee = self.flee_spot(self.entities[&target].pos, from);
         let t = self.entities.get_mut(&target).unwrap();
+        react_to_hit(t, e.id, flee);
         let tk = t.unit_kind().unwrap();
         let ts = tk.stats();
         let armor = ts.armor_pierce
@@ -1481,11 +1683,135 @@ impl World {
         e.train_timer = 0.0;
         let id = self.spawn_unit(owner, unit, spawn.center());
         if let Some(rally) = e.rally {
+            let order = self.rally_work(owner, unit, rally, e.rally_target);
             self.entities
                 .get_mut(&id)
                 .unwrap()
-                .set_order(Order::Move { target: rally });
+                .set_order(order.unwrap_or(Order::Move { target: rally }));
         }
+    }
+
+    /// What a rally point placed at `pos` by `player` lands on: an own unit,
+    /// a resource node or own farm the player knows about, an own construction
+    /// site, or an own finished building with room inside.
+    fn rally_target_at(&self, player: PlayerId, pos: Vec2) -> Option<RallyTarget> {
+        let unit = self
+            .entities
+            .values()
+            .filter(|u| u.owner == Some(player) && u.alive() && u.unit_kind().is_some())
+            .map(|u| (u.pos.distance(pos), u.id))
+            .filter(|(d, _)| *d <= 0.6)
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, unit)) = unit {
+            return Some(RallyTarget::Follow { unit });
+        }
+        let tile = TilePos::from_vec(pos);
+        self.entities
+            .values()
+            .filter(|t| t.unit_kind().is_none() && t.rect.contains(tile))
+            .filter(|t| self.knows(player, t.id) || t.owner == Some(player))
+            .find_map(|t| {
+                if let Some(resource) = self.gatherable(player, t) {
+                    return Some(RallyTarget::Gather {
+                        node: t.id,
+                        resource,
+                    });
+                }
+                if t.owner != Some(player) || !t.alive() {
+                    return None;
+                }
+                let k = t.building_kind()?;
+                if !t.is_complete() {
+                    Some(RallyTarget::Build { site: t.id })
+                } else if k.stats().garrison > 0 {
+                    Some(RallyTarget::Garrison { building: t.id })
+                } else {
+                    None
+                }
+            })
+    }
+
+    /// The order a freshly trained unit gets from its building's rally target.
+    /// Workers gather and build; every unit can garrison or follow.
+    fn rally_work(
+        &self,
+        owner: PlayerId,
+        unit: UnitKind,
+        rally: Vec2,
+        target: Option<RallyTarget>,
+    ) -> Option<Order> {
+        let worker = unit == UnitKind::Worker;
+        match target? {
+            RallyTarget::Gather { node, resource } if worker => {
+                self.resume_gather(owner, node, resource, rally)
+            }
+            RallyTarget::Build { site } if worker => {
+                let s = self.entities.get(&site)?;
+                if s.owner == Some(owner) && s.alive() && !s.is_complete() {
+                    Some(Order::Build { site })
+                } else {
+                    // Finished in the meantime: farm it if it is a free farm,
+                    // otherwise help the next construction nearby.
+                    self.find_free_farm(owner, s.rect.center(), 0.5)
+                        .map(|node| Order::Gather {
+                            node,
+                            resource: ResourceKind::Food,
+                            returning: false,
+                        })
+                        .or_else(|| {
+                            self.next_site_near(owner, s.rect.center())
+                                .map(|site| Order::Build { site })
+                        })
+                }
+            }
+            RallyTarget::Garrison { building } => self
+                .entities
+                .get(&building)
+                .filter(|b| b.owner == Some(owner) && b.alive() && b.is_complete())
+                .map(|_| Order::Garrison { building }),
+            RallyTarget::Follow { unit } => self
+                .entities
+                .get(&unit)
+                .filter(|u| u.owner == Some(owner) && u.alive())
+                .map(|_| Order::Follow { target: unit }),
+            _ => None,
+        }
+    }
+
+    /// Gather order for going back to `node` (last seen at `pos`): the node
+    /// itself if it still yields `resource` (and, for a farm, nobody else works
+    /// it), otherwise the nearest free farm or node of the same kind.
+    fn resume_gather(
+        &self,
+        owner: PlayerId,
+        node: EntityId,
+        resource: ResourceKind,
+        pos: Vec2,
+    ) -> Option<Order> {
+        let usable = self.entities.get(&node).is_some_and(|n| {
+            self.gatherable(owner, n) == Some(resource)
+                && (n.building_kind() != Some(BuildingKind::Farm) || !self.farm_taken(node))
+        });
+        let node = if usable {
+            node
+        } else if resource == ResourceKind::Food {
+            self.find_free_farm(owner, pos, NODE_SEARCH_RADIUS)
+                .or_else(|| self.find_node(resource, pos, NODE_SEARCH_RADIUS, None))?
+        } else {
+            self.find_node(resource, pos, NODE_SEARCH_RADIUS, None)?
+        };
+        Some(Order::Gather {
+            node,
+            resource,
+            returning: false,
+        })
+    }
+
+    /// Whether some unit is working (or walking to) `farm`.
+    fn farm_taken(&self, farm: EntityId) -> bool {
+        self.entities
+            .values()
+            .any(|u| matches!(u.order, Order::Gather { node, .. } if node == farm))
     }
 
     fn update_unit(&mut self, e: &mut Entity) {
@@ -1547,6 +1873,27 @@ impl World {
             } => self.do_gather(e, node, resource, returning),
             Order::Build { site } => self.do_build(e, site),
             Order::Garrison { building } => self.do_garrison(e, building),
+            Order::Follow { target } => {
+                let goal = self
+                    .entities
+                    .get(&target)
+                    .filter(|t| t.alive() && t.owner == e.owner && t.unit_kind().is_some())
+                    .map(|t| Rect::tile(t.tile()));
+                match goal {
+                    Some(goal) => {
+                        if matches!(self.approach(e, goal, 1, st.speed), Approach::Unreachable) {
+                            e.path.clear();
+                            e.path_goal = None;
+                        }
+                    }
+                    None => e.set_order(Order::Idle),
+                }
+            }
+        }
+        if e.order == Order::Idle {
+            if let Some(next) = e.next_orders.pop_front() {
+                e.set_order(next);
+            }
         }
     }
 
@@ -1655,16 +2002,10 @@ impl World {
                         ranged: range > 1,
                         ttl: 0.25,
                     });
+                    let flee = self.flee_spot(tpos, e.pos);
                     if let Some(t) = self.entities.get_mut(&target) {
                         t.hp -= dmg;
-                        // Idle military units fight back.
-                        if t.order == Order::Idle && t.unit_kind().is_some_and(|k| k.is_military())
-                        {
-                            t.set_order(Order::Attack {
-                                target: e.id,
-                                resume: None,
-                            });
-                        }
+                        react_to_hit(t, e.id, flee);
                     }
                 }
             }
@@ -1755,21 +2096,36 @@ impl World {
             }
         };
 
-        let rect = self.entities[&node].rect;
+        let (rect, node_pos) = {
+            let n = &self.entities[&node];
+            (n.rect, n.pos)
+        };
+        e.last_gather = Some((node, resource, node_pos));
         match self.approach(e, rect, 1, speed) {
             Approach::Arrived => {
+                let player = &mut self.players[owner as usize];
                 let n = self.entities.get_mut(&node).unwrap();
-                let rate = resource.gather_rate()
-                    * self.players[owner as usize]
-                        .mods
-                        .gather_multiplier(resource);
+                let rate = resource.gather_rate() * player.mods.gather_multiplier(resource);
                 let take = (rate * DT).min(n.amount).min(capacity - carried);
                 n.amount -= take;
+                let mut reseeded = false;
                 if n.amount <= 0.0 && n.building_kind() == Some(BuildingKind::Farm) {
-                    n.hp = 0.0; // exhausted farms disappear
+                    if player.auto_reseed && player.stock.pay(&BuildingKind::Farm.stats().cost) {
+                        // Back to a foundation that this farmer rebuilds.
+                        n.amount = 0.0;
+                        n.progress = 0.0;
+                        n.hp = 1.0;
+                        reseeded = true;
+                    } else {
+                        n.hp = 0.0; // exhausted farms disappear
+                    }
                 }
                 let now = carried + take;
                 e.carrying = Some((resource, now));
+                if reseeded {
+                    e.set_order(Order::Build { site: node });
+                    return;
+                }
                 if now >= capacity - 1e-3 {
                     e.order = Order::Gather {
                         node,
@@ -1822,30 +2178,107 @@ impl World {
         }
     }
 
-    /// After finishing a drop-off building, workers start gathering nearby.
+    /// What a worker does once its construction is over: its next queued
+    /// order; else farm the farm it just built if nobody else works it; else
+    /// help the nearest unfinished construction; else gather next to the new
+    /// drop-off building; else go back to the node it gathered from before
+    /// (or to whatever it is carrying).
     fn after_build(&mut self, e: &mut Entity, site: EntityId) {
-        let next = self.entities.get(&site).and_then(|s| {
-            let k = s.building_kind()?;
-            if k == BuildingKind::Farm && s.is_complete() && s.alive() {
-                return Some(Order::Gather {
-                    node: site,
-                    resource: ResourceKind::Food,
-                    returning: false,
-                });
-            }
-            if !s.is_complete() || k == BuildingKind::TownHall {
-                return None;
-            }
-            k.stats().dropoff.iter().find_map(|&r| {
-                self.find_node(r, s.rect.center(), 8.0, None)
-                    .map(|n| Order::Gather {
-                        node: n,
-                        resource: r,
-                        returning: false,
-                    })
-            })
+        if !e.next_orders.is_empty() {
+            e.set_order(Order::Idle); // the queue takes over in update_unit
+            return;
+        }
+        let owner = e.owner.expect("units have owners");
+        let built = self.entities.get(&site);
+        let farm_free = built.is_some_and(|s| {
+            s.building_kind() == Some(BuildingKind::Farm)
+                && self.gatherable(owner, s).is_some()
+                && !self.farm_taken(site)
         });
+        let next = if farm_free {
+            Some(Order::Gather {
+                node: site,
+                resource: ResourceKind::Food,
+                returning: false,
+            })
+        } else {
+            self.next_site_near(owner, e.pos)
+                .map(|site| Order::Build { site })
+                .or_else(|| {
+                    let s = built.filter(|s| s.is_complete() && s.alive())?;
+                    let k = s.building_kind()?;
+                    if k == BuildingKind::TownHall {
+                        return None;
+                    }
+                    k.stats().dropoff.iter().find_map(|&r| {
+                        self.find_node(r, s.rect.center(), 8.0, None)
+                            .map(|n| Order::Gather {
+                                node: n,
+                                resource: r,
+                                returning: false,
+                            })
+                    })
+                })
+                .or_else(|| {
+                    let (node, r, pos) = e.last_gather?;
+                    self.resume_gather(owner, node, r, pos)
+                })
+                .or_else(|| {
+                    let (r, _) = e.carrying.filter(|(_, a)| *a > 0.0)?;
+                    self.resume_gather(owner, EntityId(u32::MAX), r, e.pos)
+                })
+        };
         e.set_order(next.unwrap_or(Order::Idle));
+    }
+
+    /// Where a unit at `pos` runs to, away from a threat at `threat`.
+    fn flee_spot(&self, pos: Vec2, threat: Vec2) -> Option<Vec2> {
+        let away = pos - threat;
+        let len = away.length();
+        let dir = if len > 1e-3 {
+            away * (1.0 / len)
+        } else {
+            Vec2::new(1.0, 0.0)
+        };
+        let p = pos + dir * FLEE_DISTANCE;
+        let max_x = (self.map.width - 1) as f32;
+        let max_y = (self.map.height - 1) as f32;
+        let p = Vec2::new(p.x.clamp(0.0, max_x), p.y.clamp(0.0, max_y));
+        self.map
+            .nearest_walkable(TilePos::from_vec(p), 4)
+            .map(|t| t.center())
+    }
+
+    /// Nearest own unfinished construction within [`SITE_SEARCH_RADIUS`].
+    fn next_site_near(&self, owner: PlayerId, pos: Vec2) -> Option<EntityId> {
+        self.entities
+            .values()
+            .filter(|s| s.owner == Some(owner) && s.alive() && !s.is_complete())
+            .filter(|s| s.building_kind().is_some())
+            .map(|s| (s.rect.dist_to_point(pos), s.id))
+            .filter(|(d, _)| *d <= SITE_SEARCH_RADIUS)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, id)| id)
+    }
+}
+
+/// How an idle unit reacts to being hit by `attacker`: soldiers fight back,
+/// workers run to `flee` (busy units keep doing what they were told).
+fn react_to_hit(t: &mut Entity, attacker: EntityId, flee: Option<Vec2>) {
+    if t.order != Order::Idle || !t.next_orders.is_empty() {
+        return;
+    }
+    match t.unit_kind() {
+        Some(k) if k.is_military() => t.set_order(Order::Attack {
+            target: attacker,
+            resume: None,
+        }),
+        Some(UnitKind::Worker) => {
+            if let Some(p) = flee {
+                t.set_order(Order::Move { target: p });
+            }
+        }
+        _ => {}
     }
 }
 
@@ -1919,6 +2352,455 @@ mod tests {
         assert_eq!(w.pop_used(0), 0);
         run(&mut w, 8.5);
         assert_eq!(w.pop_used(0), 1);
+    }
+
+    #[test]
+    fn builder_moves_on_to_the_next_site() {
+        let mut w = world();
+        w.spawn_building(0, BuildingKind::TownHall, TilePos::new(5, 5), true)
+            .unwrap();
+        let worker = w.spawn_unit(0, UnitKind::Worker, Vec2::new(12.5, 6.5));
+        w.issue(
+            0,
+            Command::Build {
+                units: vec![worker],
+                kind: BuildingKind::House,
+                tile: TilePos::new(13, 5),
+            },
+        )
+        .unwrap();
+        let first = w.entities.keys().copied().max().unwrap();
+        // A second house placed with nobody assigned to it.
+        w.issue(
+            0,
+            Command::Build {
+                units: vec![worker],
+                kind: BuildingKind::House,
+                tile: TilePos::new(17, 5),
+            },
+        )
+        .unwrap();
+        let second = w.entities.keys().copied().max().unwrap();
+        w.issue(
+            0,
+            Command::Construct {
+                units: vec![worker],
+                site: first,
+            },
+        )
+        .unwrap();
+        run(&mut w, 60.0);
+        assert!(w.entities[&first].is_complete());
+        assert!(w.entities[&second].is_complete());
+    }
+
+    #[test]
+    fn builder_of_a_house_resumes_what_it_carried() {
+        let mut w = world();
+        w.spawn_building(0, BuildingKind::TownHall, TilePos::new(5, 5), true)
+            .unwrap();
+        w.spawn_node(NodeKind::Tree, TilePos::new(16, 9)).unwrap();
+        let worker = w.spawn_unit(0, UnitKind::Worker, Vec2::new(12.5, 6.5));
+        w.entities.get_mut(&worker).unwrap().carrying = Some((ResourceKind::Wood, 4.0));
+        w.issue(
+            0,
+            Command::Build {
+                units: vec![worker],
+                kind: BuildingKind::House,
+                tile: TilePos::new(13, 5),
+            },
+        )
+        .unwrap();
+        run(&mut w, 40.0);
+        assert!(matches!(
+            w.entities[&worker].order,
+            Order::Gather {
+                resource: ResourceKind::Wood,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn rally_on_a_resource_sends_new_workers_to_gather_it() {
+        let mut w = world();
+        let th = w
+            .spawn_building(0, BuildingKind::TownHall, TilePos::new(5, 5), true)
+            .unwrap();
+        let tree = w.spawn_node(NodeKind::Tree, TilePos::new(12, 6)).unwrap();
+        let spare = w.spawn_node(NodeKind::Tree, TilePos::new(13, 8)).unwrap();
+        w.issue(
+            0,
+            Command::SetRally {
+                building: th,
+                pos: Vec2::new(12.4, 6.6),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            w.entities[&th].rally_target,
+            Some(RallyTarget::Gather {
+                node: tree,
+                resource: ResourceKind::Wood
+            })
+        );
+        for _ in 0..2 {
+            w.issue(
+                0,
+                Command::Train {
+                    building: th,
+                    unit: UnitKind::Worker,
+                },
+            )
+            .unwrap();
+        }
+        run(&mut w, 8.5);
+        let first = w.entities.keys().copied().max().unwrap();
+        assert!(matches!(w.entities[&first].order, Order::Gather { node, .. } if node == tree));
+        // The tree is cut down before the second worker comes out.
+        w.entities.get_mut(&tree).unwrap().amount = 0.0;
+        run(&mut w, 8.5);
+        let second = w.entities.keys().copied().max().unwrap();
+        assert_ne!(first, second);
+        assert!(matches!(w.entities[&second].order, Order::Gather { node, .. } if node == spare));
+    }
+
+    #[test]
+    fn rally_on_open_ground_just_walks_there() {
+        let mut w = world();
+        let th = w
+            .spawn_building(0, BuildingKind::TownHall, TilePos::new(5, 5), true)
+            .unwrap();
+        w.issue(
+            0,
+            Command::SetRally {
+                building: th,
+                pos: Vec2::new(14.5, 14.5),
+            },
+        )
+        .unwrap();
+        assert_eq!(w.entities[&th].rally_target, None);
+        w.issue(
+            0,
+            Command::Train {
+                building: th,
+                unit: UnitKind::Worker,
+            },
+        )
+        .unwrap();
+        run(&mut w, 8.5);
+        let worker = w.entities.keys().copied().max().unwrap();
+        assert!(matches!(w.entities[&worker].order, Order::Move { .. }));
+    }
+
+    #[test]
+    fn rally_on_a_construction_site_sends_new_workers_to_build() {
+        let mut w = world();
+        let th = w
+            .spawn_building(0, BuildingKind::TownHall, TilePos::new(5, 5), true)
+            .unwrap();
+        let helper = w.spawn_unit(0, UnitKind::Worker, Vec2::new(20.5, 20.5));
+        w.issue(
+            0,
+            Command::Build {
+                units: vec![helper],
+                kind: BuildingKind::House,
+                tile: TilePos::new(12, 5),
+            },
+        )
+        .unwrap();
+        let site = w.entities.keys().copied().max().unwrap();
+        w.issue(
+            0,
+            Command::Stop {
+                units: vec![helper],
+            },
+        )
+        .unwrap();
+        w.issue(
+            0,
+            Command::SetRally {
+                building: th,
+                pos: Vec2::new(12.5, 5.5),
+            },
+        )
+        .unwrap();
+        w.issue(
+            0,
+            Command::Train {
+                building: th,
+                unit: UnitKind::Worker,
+            },
+        )
+        .unwrap();
+        run(&mut w, 8.5);
+        let worker = w.entities.keys().copied().max().unwrap();
+        assert!(matches!(w.entities[&worker].order, Order::Build { site: s } if s == site));
+    }
+
+    fn newest(w: &World) -> EntityId {
+        w.entities.keys().copied().max().unwrap()
+    }
+
+    fn train_worker(w: &mut World, th: EntityId) -> EntityId {
+        w.issue(
+            0,
+            Command::Train {
+                building: th,
+                unit: UnitKind::Worker,
+            },
+        )
+        .unwrap();
+        run(w, 8.5);
+        newest(w)
+    }
+
+    #[test]
+    fn shift_queue_builds_then_gathers() {
+        let mut w = world();
+        w.spawn_building(0, BuildingKind::TownHall, TilePos::new(5, 5), true)
+            .unwrap();
+        let tree = w.spawn_node(NodeKind::Tree, TilePos::new(20, 12)).unwrap();
+        let worker = w.spawn_unit(0, UnitKind::Worker, Vec2::new(12.5, 6.5));
+        w.issue(
+            0,
+            Command::Build {
+                units: vec![worker],
+                kind: BuildingKind::House,
+                tile: TilePos::new(13, 5),
+            },
+        )
+        .unwrap();
+        w.issue(
+            0,
+            Command::Queue {
+                command: Box::new(Command::Build {
+                    units: vec![worker],
+                    kind: BuildingKind::House,
+                    tile: TilePos::new(13, 9),
+                }),
+            },
+        )
+        .unwrap();
+        w.issue(
+            0,
+            Command::Queue {
+                command: Box::new(Command::Gather {
+                    units: vec![worker],
+                    node: tree,
+                }),
+            },
+        )
+        .unwrap();
+        assert_eq!(w.entities[&worker].next_orders.len(), 2);
+        run(&mut w, 60.0);
+        let houses = w
+            .entities
+            .values()
+            .filter(|e| {
+                e.owner == Some(0)
+                    && e.building_kind() == Some(BuildingKind::House)
+                    && e.is_complete()
+            })
+            .count();
+        assert_eq!(houses, 2);
+        assert!(matches!(w.entities[&worker].order, Order::Gather { node, .. } if node == tree));
+        // A plain command replaces the queue.
+        w.issue(
+            0,
+            Command::Stop {
+                units: vec![worker],
+            },
+        )
+        .unwrap();
+        assert!(w.entities[&worker].next_orders.is_empty());
+    }
+
+    #[test]
+    fn builder_goes_back_to_the_resource_it_was_working() {
+        let mut w = world();
+        w.spawn_building(0, BuildingKind::TownHall, TilePos::new(5, 5), true)
+            .unwrap();
+        let tree = w.spawn_node(NodeKind::Tree, TilePos::new(16, 9)).unwrap();
+        w.spawn_node(NodeKind::Tree, TilePos::new(30, 30)).unwrap();
+        let worker = w.spawn_unit(0, UnitKind::Worker, Vec2::new(14.5, 8.5));
+        w.issue(
+            0,
+            Command::Gather {
+                units: vec![worker],
+                node: tree,
+            },
+        )
+        .unwrap();
+        run(&mut w, 2.0);
+        // Dropped off (carrying nothing) and sent to build a house.
+        w.entities.get_mut(&worker).unwrap().carrying = None;
+        w.issue(
+            0,
+            Command::Build {
+                units: vec![worker],
+                kind: BuildingKind::House,
+                tile: TilePos::new(13, 5),
+            },
+        )
+        .unwrap();
+        run(&mut w, 40.0);
+        assert!(matches!(w.entities[&worker].order, Order::Gather { node, .. } if node == tree));
+    }
+
+    #[test]
+    fn exhausted_farm_is_rebuilt_when_enabled() {
+        for on in [true, false] {
+            let mut w = world();
+            w.spawn_building(0, BuildingKind::TownHall, TilePos::new(5, 5), true)
+                .unwrap();
+            let farm = w
+                .spawn_building(0, BuildingKind::Farm, TilePos::new(9, 5), true)
+                .unwrap();
+            w.entities.get_mut(&farm).unwrap().amount = 5.0;
+            w.issue(0, Command::SetAutoReseed { on }).unwrap();
+            let worker = w.spawn_unit(0, UnitKind::Worker, Vec2::new(9.5, 8.5));
+            w.issue(
+                0,
+                Command::Gather {
+                    units: vec![worker],
+                    node: farm,
+                },
+            )
+            .unwrap();
+            let wood = w.players[0].stock.wood;
+            run(&mut w, 8.0);
+            if on {
+                assert_eq!(w.players[0].stock.wood, wood - 60);
+                assert!(w.entities[&farm].amount > 0.0 || !w.entities[&farm].is_complete());
+                assert!(w.entities.contains_key(&farm));
+            } else {
+                assert!(!w.entities.contains_key(&farm));
+                assert_eq!(w.players[0].stock.wood, wood);
+            }
+        }
+    }
+
+    #[test]
+    fn alarm_shelters_workers_and_all_clear_sends_them_back() {
+        let mut w = world();
+        let th = w
+            .spawn_building(0, BuildingKind::TownHall, TilePos::new(5, 5), true)
+            .unwrap();
+        let tree = w.spawn_node(NodeKind::Tree, TilePos::new(12, 6)).unwrap();
+        let worker = w.spawn_unit(0, UnitKind::Worker, Vec2::new(10.5, 6.5));
+        w.issue(
+            0,
+            Command::Gather {
+                units: vec![worker],
+                node: tree,
+            },
+        )
+        .unwrap();
+        run(&mut w, 1.0);
+        w.issue(0, Command::Alarm { building: th }).unwrap();
+        run(&mut w, 10.0);
+        assert!(!w.entities.contains_key(&worker));
+        assert_eq!(w.entities[&th].garrison.len(), 1);
+        w.issue(0, Command::AllClear { building: th }).unwrap();
+        assert!(w.entities[&th].garrison.is_empty());
+        assert!(matches!(w.entities[&worker].order, Order::Gather { node, .. } if node == tree));
+    }
+
+    #[test]
+    fn hit_workers_run_and_idle_soldiers_hit_back() {
+        let mut w = world();
+        let worker = w.spawn_unit(0, UnitKind::Worker, Vec2::new(10.5, 10.5));
+        let busy = w.spawn_unit(0, UnitKind::Worker, Vec2::new(10.5, 14.5));
+        let tree = w.spawn_node(NodeKind::Tree, TilePos::new(10, 16)).unwrap();
+        w.issue(
+            0,
+            Command::Gather {
+                units: vec![busy],
+                node: tree,
+            },
+        )
+        .unwrap();
+        let sword = w.spawn_unit(0, UnitKind::Soldier, Vec2::new(20.5, 20.5));
+        let enemy = w.spawn_unit(1, UnitKind::Soldier, Vec2::new(11.5, 10.5));
+        w.issue(
+            1,
+            Command::Attack {
+                units: vec![enemy],
+                target: worker,
+            },
+        )
+        .unwrap();
+        w.issue(
+            1,
+            Command::Attack {
+                units: vec![enemy],
+                target: sword,
+            },
+        )
+        .unwrap();
+        // Hit the worker directly through the same path combat uses.
+        let flee = w.flee_spot(Vec2::new(10.5, 10.5), Vec2::new(11.5, 10.5));
+        react_to_hit(w.entities.get_mut(&worker).unwrap(), enemy, flee);
+        let Order::Move { target } = w.entities[&worker].order else {
+            panic!("worker should flee, has {:?}", w.entities[&worker].order);
+        };
+        assert!(target.x < 10.5);
+        // A busy worker keeps working, an idle soldier turns on the attacker.
+        react_to_hit(w.entities.get_mut(&busy).unwrap(), enemy, flee);
+        assert!(matches!(w.entities[&busy].order, Order::Gather { .. }));
+        react_to_hit(w.entities.get_mut(&sword).unwrap(), enemy, None);
+        assert!(matches!(
+            w.entities[&sword].order,
+            Order::Attack { target, .. } if target == enemy
+        ));
+    }
+
+    #[test]
+    fn rally_on_a_building_garrisons_and_on_a_unit_follows() {
+        let mut w = world();
+        let th = w
+            .spawn_building(0, BuildingKind::TownHall, TilePos::new(5, 5), true)
+            .unwrap();
+        let tower = w
+            .spawn_building(0, BuildingKind::Tower, TilePos::new(14, 5), true)
+            .unwrap();
+        w.issue(
+            0,
+            Command::SetRally {
+                building: th,
+                pos: Vec2::new(14.5, 5.5),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            w.entities[&th].rally_target,
+            Some(RallyTarget::Garrison { building: tower })
+        );
+        let worker = train_worker(&mut w, th);
+        assert!(
+            matches!(w.entities[&worker].order, Order::Garrison { building } if building == tower)
+        );
+
+        let leader = w.spawn_unit(0, UnitKind::Soldier, Vec2::new(20.5, 20.5));
+        w.issue(
+            0,
+            Command::SetRally {
+                building: th,
+                pos: Vec2::new(20.6, 20.4),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            w.entities[&th].rally_target,
+            Some(RallyTarget::Follow { unit: leader })
+        );
+        let follower = train_worker(&mut w, th);
+        assert!(
+            matches!(w.entities[&follower].order, Order::Follow { target } if target == leader)
+        );
+        run(&mut w, 30.0);
+        assert!(w.entities[&follower].pos.distance(w.entities[&leader].pos) < 3.5);
     }
 
     #[test]

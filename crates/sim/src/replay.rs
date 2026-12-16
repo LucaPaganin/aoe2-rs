@@ -70,6 +70,10 @@ pub fn encode_command(cmd: &Command) -> String {
             format!("garrison {} {}", ids(units), building.0)
         }
         Command::Ungarrison { building } => format!("ungarrison {}", building.0),
+        Command::Queue { command } => format!("queue {}", encode_command(command)),
+        Command::Alarm { building } => format!("alarm {}", building.0),
+        Command::AllClear { building } => format!("allclear {}", building.0),
+        Command::SetAutoReseed { on } => format!("reseed {}", u8::from(*on)),
     }
 }
 
@@ -94,6 +98,11 @@ fn id(s: &str) -> Option<EntityId> {
 
 /// Inverse of [`encode_command`]; `None` for anything malformed.
 pub fn decode_command(line: &str) -> Option<Command> {
+    if let Some(inner) = line.trim_start().strip_prefix("queue ") {
+        return Some(Command::Queue {
+            command: Box::new(decode_command(inner)?),
+        });
+    }
     let mut it = line.split_whitespace();
     let name = it.next()?;
     let a = it.next()?;
@@ -159,6 +168,15 @@ pub fn decode_command(line: &str) -> Option<Command> {
             building: id(bld)?,
         },
         ("ungarrison", _, _) => Command::Ungarrison { building: id(a)? },
+        ("alarm", _, _) => Command::Alarm { building: id(a)? },
+        ("allclear", _, _) => Command::AllClear { building: id(a)? },
+        ("reseed", _, _) => Command::SetAutoReseed {
+            on: match a {
+                "0" => false,
+                "1" => true,
+                _ => return None,
+            },
+        },
         _ => return None,
     })
 }
@@ -312,9 +330,24 @@ mod tests {
             },
             Command::Stop { units: vec![] },
             Command::Garrison {
-                units: u,
+                units: u.clone(),
                 building: EntityId(8),
             },
+            Command::Queue {
+                command: Box::new(Command::Build {
+                    units: u,
+                    kind: BuildingKind::House,
+                    tile: TilePos::new(4, 9),
+                }),
+            },
+            Command::Alarm {
+                building: EntityId(5),
+            },
+            Command::AllClear {
+                building: EntityId(5),
+            },
+            Command::SetAutoReseed { on: false },
+            Command::SetAutoReseed { on: true },
             Command::Ungarrison {
                 building: EntityId(8),
             },

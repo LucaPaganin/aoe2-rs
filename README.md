@@ -72,11 +72,14 @@ page once to enable sound: browsers start audio only after a user gesture.
 | Input | Action |
 |---|---|
 | Left click / drag | Select (Shift adds to the selection) |
-| Right click | Contextual order: move, gather, build/help build, attack; on a selected building it sets the rally point |
+| Right click | Contextual order: move, gather, build/help build, attack; on a selected building it sets the rally point (on a resource or farm new workers gather it, on a construction site they build it, on a building with room or on one of your units they garrison or follow) |
+| Shift + right click / place | Queue the order after the current ones (several buildings in a row, build then gather, waypoints) |
 | Arrows, screen edge, middle drag, wheel | Move and zoom the camera |
 | Minimap click | Jump the camera there (right click = order there) |
 | `H` `F` `M` `L` `N` `B` `T` `K` `D` `V` (workers selected) | Place House, Farm, Mill, Lumber Camp, Mining Camp, Barracks, Town Hall, Smithy, Stable, Siege Workshop (Shift keeps placing) |
 | `Q` `W` `E` (building selected) | Train units; `X` cancels the last one, `R` sets the rally point |
+| `B` / `N` (Town Hall selected) | Alarm: nearby workers shelter in buildings with room; All clear: they come out and go back to work |
+| `J` (workers selected) | Toggle automatic rebuilding of exhausted farms (on by default, costs the farm's wood) |
 | `T` `Y` `U` `I` `O` `P` `G` `J` (building selected) | Research the age or technologies listed on the buttons; `C` cancels the research. Hover a button for details |
 | `A` / `S` | Attack-move / stop |
 | `Ctrl`+`1`-`9` / `1`-`9` | Assign / recall a control group (twice = centre the camera) |
