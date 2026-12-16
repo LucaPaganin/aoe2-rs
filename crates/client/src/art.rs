@@ -267,7 +267,16 @@ struct Packer {
     x: usize,
     y: usize,
     row_h: usize,
+    /// Set instead of panicking when a sprite does not fit: `Art::new` then
+    /// retries with a bigger atlas (see `ATLAS_SIZES`).
+    overflow: bool,
+    /// Pixels used by sprites, for the budget test.
+    used: usize,
 }
+
+/// Atlas sizes tried in order. The web build must never crash on a full atlas:
+/// 4096² is 64 MB of GPU memory, so it is only the fallback.
+const ATLAS_SIZES: [usize; 2] = [2048, 4096];
 
 impl Packer {
     fn new(size: usize) -> Self {
@@ -277,6 +286,8 @@ impl Packer {
             x: 1,
             y: 1,
             row_h: 0,
+            overflow: false,
+            used: 0,
         }
     }
 
@@ -303,7 +314,17 @@ impl Packer {
             self.y += self.row_h + 2;
             self.row_h = 0;
         }
-        assert!(self.y + h < self.size, "sprite atlas is full");
+        if self.y + h >= self.size {
+            self.overflow = true;
+            return Sprite {
+                src: Rect::new(0.0, 0.0, 1.0, 1.0),
+                w: wt,
+                h: ht,
+                ax,
+                ay,
+            };
+        }
+        self.used += w * h;
         for row in 0..h {
             let dst = ((self.y + row) * self.size + self.x) * 4;
             self.data[dst..dst + w * 4].copy_from_slice(&px[row * w * 4..(row + 1) * w * 4]);
@@ -318,6 +339,56 @@ impl Packer {
             ax,
             ay,
         }
+    }
+}
+
+/// Rows and half-width of the opaque part of a `cell`×`cell` RGBA8 frame:
+/// `(top, bottom, half)` with `half` the largest distance of an opaque pixel
+/// from the vertical centre line. Trimming symmetrically about that line keeps
+/// `flip_x` (west views) mirroring about the anchor.
+fn opaque_bounds(px: &[u8], cell: usize) -> Option<(usize, usize, usize)> {
+    let (mut top, mut bottom, mut half) = (usize::MAX, 0, 0);
+    for y in 0..cell {
+        for x in 0..cell {
+            if px[(y * cell + x) * 4 + 3] > 8 {
+                top = top.min(y);
+                bottom = bottom.max(y);
+                half = half.max((2 * x + 1).abs_diff(cell) / 2 + 1);
+            }
+        }
+    }
+    (top != usize::MAX).then_some((top, bottom, half))
+}
+
+impl Packer {
+    /// Places a `cell`×`cell` unit frame cropped to its opaque pixels (all the
+    /// frames of a sheet share `bounds`, so the walk cycle does not jitter).
+    /// `ax, ay` are the anchor inside the whole cell, in tiles.
+    fn place_cropped(
+        &mut self,
+        cell: usize,
+        px: &[u8],
+        bounds: (usize, usize, usize),
+        ax: f32,
+        ay: f32,
+    ) -> Sprite {
+        let (top, bottom, half) = bounds;
+        let half = half.min(cell / 2);
+        let (x0, w, h) = (cell / 2 - half, half * 2, bottom + 1 - top);
+        let mut out = Vec::with_capacity(w * h * 4);
+        for y in top..=bottom {
+            let i = (y * cell + x0) * 4;
+            out.extend_from_slice(&px[i..i + w * 4]);
+        }
+        self.place(
+            w,
+            h,
+            &out,
+            w as f32 / PPU,
+            h as f32 / PPU,
+            ax - x0 as f32 / PPU,
+            ay - top as f32 / PPU,
+        )
     }
 }
 
@@ -340,81 +411,133 @@ pub struct Art {
 /// Where the windmill hub sits on the Mill sprite (tiles from top-left).
 pub const MILL_HUB: (f32, f32) = (1.29, 0.77);
 
-impl Art {
-    pub fn new(world: &World) -> Self {
-        let mut p = Packer::new(2048);
-        let trees = (0..6).map(|i| p.add(paint_tree(i), 0.7, 1.45)).collect();
-        let berries = (0..2).map(|i| p.add(paint_berries(i), 0.5, 0.6)).collect();
-        let gold = (0..3)
-            .map(|i| p.add(paint_mine(i, true), 0.6, 0.7))
-            .collect();
-        let stone = (0..3)
-            .map(|i| p.add(paint_mine(i, false), 0.6, 0.7))
-            .collect();
-        let mut buildings = HashMap::new();
-        let mut units = HashMap::new();
-        let mut sheet_units = HashMap::new();
-        let mut sheet_frames = HashMap::new();
-        for player in 0..2u8 {
-            let pc = player_rgb(player);
-            for kind in BuildingKind::ALL {
-                let sprite = match sheets::BUILDING_SHEETS.iter().find(|(k, _)| *k == kind) {
-                    Some(&(_, png)) => {
-                        let size = kind.stats().size;
-                        let b = sheets::building(png, player, size);
-                        let (wt, ht) = (size as f32, size as f32 + b.overhang);
-                        p.place(b.w, b.h, &b.px, wt, ht, 0.0, b.overhang)
-                    }
-                    None => {
-                        let (canvas, overhang) = paint_building(kind, pc);
-                        p.add(canvas, 0.0, overhang)
-                    }
+/// Everything `Art` keeps from packing the atlas.
+struct Packed {
+    trees: Vec<Sprite>,
+    berries: Vec<Sprite>,
+    gold: Vec<Sprite>,
+    stone: Vec<Sprite>,
+    buildings: HashMap<(BuildingKind, u8), Sprite>,
+    units: HashMap<(UnitKind, u8, u8), Sprite>,
+    sheet_units: HashMap<(UnitKind, u8, View, u8), Sprite>,
+    sheet_frames: HashMap<(UnitKind, View), u8>,
+    icons: HashMap<ResourceKind, Sprite>,
+}
+
+/// Paints and packs every sprite into `p` (CPU only, no GPU or world needed).
+fn pack_all(p: &mut Packer) -> Packed {
+    let trees = (0..6).map(|i| p.add(paint_tree(i), 0.7, 1.45)).collect();
+    let berries = (0..2).map(|i| p.add(paint_berries(i), 0.5, 0.6)).collect();
+    let gold = (0..3)
+        .map(|i| p.add(paint_mine(i, true), 0.6, 0.7))
+        .collect();
+    let stone = (0..3)
+        .map(|i| p.add(paint_mine(i, false), 0.6, 0.7))
+        .collect();
+    let mut buildings = HashMap::new();
+    let mut units = HashMap::new();
+    let mut sheet_units = HashMap::new();
+    let mut sheet_frames = HashMap::new();
+    for player in 0..2u8 {
+        let pc = player_rgb(player);
+        for kind in BuildingKind::ALL {
+            let sprite = match sheets::BUILDING_SHEETS.iter().find(|(k, _)| *k == kind) {
+                Some(&(_, png)) => {
+                    let size = kind.stats().size;
+                    let b = sheets::building(png, player, size);
+                    let (wt, ht) = (size as f32, size as f32 + b.overhang);
+                    p.place(b.w, b.h, &b.px, wt, ht, 0.0, b.overhang)
+                }
+                None => {
+                    let (canvas, overhang) = paint_building(kind, pc);
+                    p.add(canvas, 0.0, overhang)
+                }
+            };
+            buildings.insert((kind, player), sprite);
+        }
+        for &(kind, view, png) in sheets::SHEETS {
+            let (cell, frames) = sheets::frames(png, player);
+            let half = cell / 2;
+            let size = cell as f32 / sheets::SHEET_PPU;
+            // Anchor a bit above the feet, like the painted units.
+            let (ax, ay) = (size / 2.0, sheets::foot_y(cell) / sheets::SHEET_PPU - 0.12);
+            sheet_frames.insert((kind, view), frames.len() as u8);
+            // One crop for the whole strip, so frames keep their relative
+            // positions (no jitter) and only the transparent margin is lost.
+            let bounds = frames
+                .iter()
+                .filter_map(|f| opaque_bounds(f, half))
+                .fold((usize::MAX, 0, 0), |a, b| {
+                    (a.0.min(b.0), a.1.max(b.1), a.2.max(b.2))
+                });
+            for (frame, px) in frames.iter().enumerate() {
+                let sprite = if bounds.0 == usize::MAX {
+                    p.place(half, half, px, size, size, ax, ay)
+                } else {
+                    p.place_cropped(half, px, bounds, ax, ay)
                 };
-                buildings.insert((kind, player), sprite);
-            }
-            for &(kind, view, png) in sheets::SHEETS {
-                let (cell, frames) = sheets::frames(png, player);
-                let half = cell / 2;
-                let size = cell as f32 / sheets::SHEET_PPU;
-                // Anchor a bit above the feet, like the painted units.
-                let (ax, ay) = (size / 2.0, sheets::foot_y(cell) / sheets::SHEET_PPU - 0.12);
-                sheet_frames.insert((kind, view), frames.len() as u8);
-                for (frame, px) in frames.iter().enumerate() {
-                    let sprite = p.place(half, half, px, size, size, ax, ay);
-                    sheet_units.insert((kind, player, view, frame as u8), sprite);
-                }
-            }
-            // Painted fallbacks only for kinds without any sheet view: they
-            // are never drawn otherwise (see `unit`) and would fill the atlas.
-            for kind in UnitKind::ALL {
-                if sheets::SHEETS.iter().any(|&(k, _, _)| k == kind) {
-                    continue;
-                }
-                for frame in 0..WALK_FRAMES {
-                    let (canvas, ax, ay) = paint_unit(kind, pc, frame);
-                    units.insert((kind, player, frame), p.add(canvas, ax, ay));
-                }
+                sheet_units.insert((kind, player, view, frame as u8), sprite);
             }
         }
-        let icons = ResourceKind::ALL
-            .iter()
-            .map(|&r| (r, p.add(paint_icon(r), 0.5, 0.5)))
-            .collect();
+        // Painted fallbacks only for kinds without any sheet view: they
+        // are never drawn otherwise (see `unit`) and would fill the atlas.
+        for kind in UnitKind::ALL {
+            if sheets::SHEETS.iter().any(|&(k, _, _)| k == kind) {
+                continue;
+            }
+            for frame in 0..WALK_FRAMES {
+                let (canvas, ax, ay) = paint_unit(kind, pc, frame);
+                units.insert((kind, player, frame), p.add(canvas, ax, ay));
+            }
+        }
+    }
+    let icons = ResourceKind::ALL
+        .iter()
+        .map(|&r| (r, p.add(paint_icon(r), 0.5, 0.5)))
+        .collect();
+    Packed {
+        trees,
+        berries,
+        gold,
+        stone,
+        buildings,
+        units,
+        sheet_units,
+        sheet_frames,
+        icons,
+    }
+}
 
+/// Packs into the smallest atlas of `ATLAS_SIZES` that fits everything.
+fn pack_fitting() -> (Packer, Packed) {
+    for &size in &ATLAS_SIZES {
+        let mut p = Packer::new(size);
+        let packed = pack_all(&mut p);
+        if !p.overflow {
+            return (p, packed);
+        }
+        eprintln!("sprite atlas {size}x{size} is full, trying a bigger one");
+    }
+    panic!("sprites do not fit in a {0}x{0} atlas", ATLAS_SIZES[1]);
+}
+
+impl Art {
+    pub fn new(world: &World) -> Self {
+        let (p, packed) = pack_fitting();
         let atlas = Texture2D::from_rgba8(p.size as u16, p.size as u16, &p.data);
         atlas.set_filter(FilterMode::Linear);
         Self {
             atlas,
             terrain: bake_terrain(world),
-            trees,
-            berries,
-            gold,
-            stone,
-            buildings,
-            units,
-            sheet_units,
-            sheet_frames,
-            icons,
+            trees: packed.trees,
+            berries: packed.berries,
+            gold: packed.gold,
+            stone: packed.stone,
+            buildings: packed.buildings,
+            units: packed.units,
+            sheet_units: packed.sheet_units,
+            sheet_frames: packed.sheet_frames,
+            icons: packed.icons,
         }
     }
 
@@ -1498,6 +1621,42 @@ mod tests {
             }
         }
         img.export_png(path);
+    }
+
+    /// Documents how full the atlas is: the web app used to crash when it
+    /// overflowed. Fails loudly if the content no longer fits the first size,
+    /// so the fallback to 4096 (64 MB) is a conscious choice, not a surprise.
+    #[test]
+    fn atlas_fits_default_size() {
+        let mut p = Packer::new(ATLAS_SIZES[0]);
+        pack_all(&mut p);
+        let fill = p.used as f32 / (p.size * p.size) as f32;
+        eprintln!(
+            "atlas {0}x{0}: {1:.1}% of pixels used",
+            p.size,
+            fill * 100.0
+        );
+        assert!(!p.overflow, "sprites overflow the {0}x{0} atlas", p.size);
+        assert!(fill < 0.85, "atlas is {:.0}% full", fill * 100.0);
+    }
+
+    #[test]
+    fn crop_keeps_mirror_symmetry() {
+        // 8x8 cell with one opaque pixel at x=2: bounds must be symmetric
+        // about the centre so flip_x mirrors around the anchor.
+        let mut px = vec![0u8; 8 * 8 * 4];
+        px[(3 * 8 + 2) * 4 + 3] = 255;
+        let (top, bottom, half) = opaque_bounds(&px, 8).unwrap();
+        assert_eq!((top, bottom), (3, 3));
+        assert_eq!(half, 2, "pixel 2 spans columns 2..4, 2 px from the centre");
+        let mut p = Packer::new(64);
+        let s = p.place_cropped(8, &px, (top, bottom, half), 4.0 / PPU, 7.0 / PPU);
+        assert_eq!(s.src.w, 4.0);
+        assert!(
+            (s.ax - 2.0 / PPU).abs() < 1e-6,
+            "anchor stays on the centre"
+        );
+        assert!((s.ay - 4.0 / PPU).abs() < 1e-6);
     }
 
     /// Writes the painted art (player 0) to `assets/sketches/` as shape
