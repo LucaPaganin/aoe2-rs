@@ -683,7 +683,7 @@ impl Game {
                     building: id,
                 });
                 if shelter && !rest.is_empty() {
-                    self.issue(Command::Garrison {
+                    self.issue_unit(Command::Garrison {
                         units: rest,
                         building: id,
                     });
