@@ -71,7 +71,9 @@ jobs:
             out="$site/pr-$n"
             git fetch --quiet origin "refs/pull/$n/head"
             git worktree add --detach "$dir" FETCH_HEAD
-            if (cd "$dir" && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" ./web/build.sh); then
+            # Share the build cache: web/build.sh reads from ./target.
+            ln -s "$GITHUB_WORKSPACE/target" "$dir/target"
+            if (cd "$dir" && ./web/build.sh); then
               mkdir -p "$out" && cp -r "$dir/web/dist/." "$out/"
             else
               echo "::warning::Preview build of PR #$n failed"
