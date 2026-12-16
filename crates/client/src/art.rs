@@ -384,7 +384,12 @@ impl Art {
                     sheet_units.insert((kind, player, view, frame as u8), sprite);
                 }
             }
+            // Painted fallbacks only for kinds without any sheet view: they
+            // are never drawn otherwise (see `unit`) and would fill the atlas.
             for kind in UnitKind::ALL {
+                if sheets::SHEETS.iter().any(|&(k, _, _)| k == kind) {
+                    continue;
+                }
                 for frame in 0..WALK_FRAMES {
                     let (canvas, ax, ay) = paint_unit(kind, pc, frame);
                     units.insert((kind, player, frame), p.add(canvas, ax, ay));
