@@ -6,8 +6,10 @@ stuttering frames, stiff animation, blurry or aliased art, sprites that do not
 match each other. Goal: Luca tests less, and every build (main or a PR preview)
 gets the same first pass before a human looks at it.
 
-Status: **phase 1 (prototype, scenario `match`)**. Phases are listed at the end
-with the gate to pass before starting the next.
+Status (2026-12-16): phase 1 done (`match`, `stress`); phase 2 half done
+(`gallery` and the asset checks exist and ran on main and on PR #17; `walk`,
+video analysis and CI are not built). Phases are listed at the end with the gate
+to pass before starting the next. How to run it: `tools/playtest/README.md`.
 
 ## What it is, and what it is not
 
@@ -45,8 +47,11 @@ records and reads the console.
 
 Where a state cannot be reached with existing options, add a client option
 (never a back door into the sim: it must go through `World::issue`/spawn the
-same way `--stress` does). Planned: `scene=gallery` (every unit and building
-laid out on a flat map, see phase 2).
+same way `--stress` does). Built: `scene=gallery` (`crates/client/src/scene.rs`:
+every unit in 8 facings for both teams, every building, every resource node on
+a flat 38x68 map; the only extra is `Game::pins`, which holds a unit's facing).
+The camera is placed with `zoom=` and `look=X,Y`, one page load per view.
+Minimap clicks move the camera inside a running match.
 
 Seeds are fixed, so two runs of the same build show the same match up to
 wall-clock effects (frame pacing), and a regression diff is meaningful.
@@ -57,7 +62,7 @@ wall-clock effects (frame pacing), and a regression diff is meaningful.
 |-----------|---------------------------------------------------------------------|----------------------------------------|-------|
 | `match`   | `spectate`, AI vs AI, seed 7, game speed 3, 90 s wall, zoom 1 and 2, fog on | frame cost over a real game, hitches, start-up, flicker, sharpness in situ | 1 |
 | `stress`  | `stress=N` (N soldiers per side fighting, reveal all), zoom 0.5/1   | worst case CPU, draw cost, clutter     | 1 |
-| `gallery` | `scene=gallery`: each unit kind x 5 views x idle, plus every building, team 0 and 1, zoom 1/1.5/2 | sprite consistency, scale, colour, sharpness, team colour | 2 |
+| `gallery` (built) | `scene=gallery`: each unit kind x 5 views x idle, plus every building, team 0 and 1, zoom 1/1.5/2 | sprite consistency, scale, colour, sharpness, team colour | 2 |
 | `walk`    | units walking a fixed route, camera still, video at full rate       | gait, foot sliding, turn flicker, rigid poses | 2 |
 | `fight`   | two small squads in contact, video                                  | attack/death animation exists, hit feedback | 3 (needs art phase 2) |
 
@@ -72,7 +77,7 @@ see it at once), **warn** (visible if you look), **info**.
 | metric | source | warn | fail |
 |--------|--------|------|------|
 | CPU frame, without `present` (avg) | perf line | > 4 ms | > 8 ms |
-| CPU frame, without `present`, worst per 120 frames | perf line (worst includes `present`, so use `frame - present` windows) | > 25 ms | > 50 ms |
+| CPU frame, without `present`, worst 120-frame window | perf lines | > 6 ms | > 12 ms |
 | sim ms per tick (avg of the `sim` section / ticks) | perf line | > 2 ms | > 4 ms (budget in `docs/performance.md`) |
 | hitch: frame > 3x median and > 100 ms | rAF timestamps in page | >= 1 / min | >= 4 / min |
 | start-up: navigation to first painted frame | page | > 3 s | > 6 s |
@@ -168,10 +173,10 @@ statically), so it can test a PR before it is merged.
 
 ## Phases and gates
 
-1. **Prototype, `match` only.** Gate: run on main, the numbers are stable
+1. **Prototype, `match` only. Done.** Gate: run on main, the numbers are stable
    between two runs (perf within 15 %, same findings), and at least one real
    defect or a clean bill is backed by evidence. Thresholds adjusted from data.
-2. **Gallery and walk** (adds `scene=gallery` to the client). Gate: runs on
+2. **Gallery and walk** (gallery done, walk open). Gate: runs on
    PR #17 and flags something Luca or Claude confirms by eye, with no false
    alarm storm (< 3 spurious warns per run).
 3. **Fight, stress, CI.** Workflow `playtest.yml` (manual dispatch with a URL or
@@ -179,6 +184,11 @@ statically), so it can test a PR before it is merged.
    use without Luca having to fix the thresholds.
 
 ## Open points
+
+- The asset checks read `assets/units` from the checkout (`--assets DIR`), not
+  from the build under test: point it at the right worktree when testing a PR.
+- The 3D units and buildings of PR #17 need their own tolerance review: the
+  group-outlier rules were written against the 2D sheets.
 
 - Real GPU numbers need Luca's machine: a one-click `?perf` page that prints a
   summary he can paste would complement this. Not built yet.

@@ -87,3 +87,31 @@ pub fn gallery() -> (World, Vec<(EntityId, u8)>) {
     }
     (world, pins)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gallery_holds_every_kind_and_fits_the_map() {
+        let (world, pins) = gallery();
+        // 6 kinds x 8 facings x 2 teams.
+        assert_eq!(pins.len(), 96);
+        let buildings = world
+            .entities
+            .values()
+            .filter(|e| e.building_kind().is_some())
+            .count();
+        assert_eq!(buildings, BUILDINGS.len() * 2, "a building did not fit");
+        let nodes = world
+            .entities
+            .values()
+            .filter(|e| e.node_kind().is_some())
+            .count();
+        assert_eq!(nodes, 40);
+        assert!(world
+            .entities
+            .values()
+            .all(|e| e.pos.x < WIDTH as f32 && e.pos.y < HEIGHT as f32));
+    }
+}
