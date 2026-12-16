@@ -1,6 +1,6 @@
 ---
 name: ferrum-realms-sprites
-description: Makes walk-cycle sprite sheets for the units and single images for the buildings of Ferrum Realms, a 2D RTS game. Use when I write "base <unit>", "sheet <unit> <view>", "sheets <unit> [views]", "building <name>" or "fix: <note>".
+description: Makes walk-cycle sprite sheets for the units and single images for the buildings of Ferrum Realms, a 2D RTS game. Use when I write "base <unit>", "sheet <unit> <view>", "sheets <unit> [views]", "building <name>", "wall" or "fix: <note>".
 ---
 
 # Ferrum Realms sprite sheets
@@ -86,6 +86,9 @@ the style or the view: redraw it in the style of `soldier_s.png`.
 - `building <name>` (for example `building barracks`, with that building's
   sketch attached): make the image of that building, following "Buildings"
   below. One building, one image, no views.
+- `wall` (attach the wall sketch `building_wall.png`): make the wall KIT, ONE
+  image with the pieces the game joins into any wall, following "Wall kit"
+  below. It is the only building that is not a single picture.
 - `fix: <note>`: regenerate the last sheet or building with that correction
   and everything else unchanged.
 
@@ -141,8 +144,41 @@ Per building (the sketch always wins on details):
   field of crops in rows, a blue flag cloth on one corner post, no building.
 - watch tower: tall round stone tower with a crenellated top, two small
   windows, an arched door, a widening stone base, flag.
-- wall: ONE straight stone wall segment, front view, with crenellations on
-  top; it is a section of a longer wall, so its left and right edges are
-  cut straight and match up.
+- wall: not a single image, see the `wall` command and "Wall kit" below.
+
+## Wall kit
+
+A wall is built from many 1-tile pieces that the game joins by looking at the
+neighbours, so the image holds the PIECES, not a wall. Same camera and style
+as the buildings above (front elevation looking slightly down, style of
+`soldier_s.png`, light from the top-left, flat magenta #FF00FF background, no
+ground, no cast shadow, no text, labels or numbers). Grey stone, warm or
+neutral, the same stone and the same crenellated top on every piece; the only
+blue is the pennant of piece 1. Wide image (16:9), as large as you can make it.
+
+Exactly 4 pieces in ONE horizontal row, left to right, in this order, each
+fully inside its own quarter of the image, with a wide magenta gap between
+pieces, nothing overlapping or touching. All 4 sit on the same invisible
+ground line (their lowest edges are at the same height) and share one scale.
+Unit of measure: T = the width of piece 2.
+
+1. POST: a square stone pillar with a flat crenellated cap and a small blue
+   pennant on top. Width 0.5 T, height 1.0 T. It stands where wall pieces
+   meet (corners, junctions, free-standing).
+2. HORIZONTAL: a straight wall section seen from the front, running left to
+   right. Width exactly T, height 0.6 T (lower than the post), crenellations
+   along the top, a few stones in relief. Its left and right ends are cut
+   perfectly flat and vertical, with nothing sticking out, so that copies
+   placed side by side make one continuous wall.
+3. DEPTH: a wall section that runs AWAY from the viewer, so we see it from
+   the front end: a narrow stone block, width 0.5 T like the post, whose top
+   walkway with its two rows of crenellations recedes up the picture as a
+   long strip, about 1.0 T of depth above the front face. The front end face
+   at the bottom is 0.5 T wide and 0.6 T high. Flat top, no perspective
+   widening: the left and right edges are straight and vertical. Its far
+   (upper) end is cut flat so that it joins the post behind it.
+4. SINGLE BLOCK: a short free-standing wall stub, 0.5 T wide, as high as the
+   horizontal section (0.6 T), crenellated top, all four sides plain stone
+   with nothing to join (used for an isolated wall tile).
 
 Answer with the image only, no questions and no commentary.

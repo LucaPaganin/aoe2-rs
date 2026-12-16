@@ -397,7 +397,9 @@ def plan(args, status):
             jobs += [("sheet", unit, v) for v in todo]
     if args.buildings:
         have = parse_buildings()
-        slugs = list(BUILDINGS) if args.buildings == ["all"] else args.buildings
+        # The wall is a kit of pieces (skill command `wall`), not one image:
+        # it is made by hand in the chat, never by `all`.
+        slugs = [b for b in BUILDINGS if b != "wall"] if args.buildings == ["all"] else args.buildings
         for slug in slugs:
             if slug not in BUILDINGS:
                 sys.exit(f"unknown building {slug!r}; known: {', '.join(BUILDINGS)}")

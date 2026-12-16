@@ -41,7 +41,7 @@ with `import_sheet --building SIZE`, see `sprites.md`.
 | Siege Workshop | ✅ | |
 | Farm           | ✅ | |
 | Watch Tower    | ✅ | |
-| Wall           | ⬜ | Keeps its painter: a wall is tiled and joins its neighbours, a single 1-tile image of a long wall came out as a 42 px speck. Needs pieces (straight, corner, end) rather than one image. |
+| Wall           | ⬜ | Keeps its painter for now. Made as a kit of 4 pieces (post, horizontal, depth, single block) with the skill command `wall`; the client will join them by neighbours. Not part of `--buildings all`. |
 
 ## Later
 
