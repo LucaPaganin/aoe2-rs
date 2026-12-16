@@ -113,6 +113,12 @@ impl UnitAnim {
         (self.work_clock / WORK_CYCLE + id.0 as f32 * 0.37).rem_euclid(1.0)
     }
 
+    /// Holds the facing at `dir8` (showcase scenes only).
+    pub fn pin_facing(&mut self, dir8: u8) {
+        self.dir8 = dir8 % 8;
+        self.facing_left = (5..8).contains(&self.dir8);
+    }
+
     /// Sheet or painter frame to show.
     pub fn frame(&self) -> u8 {
         (self.walk + 0.5) as i32 as u8 % WALK_FRAMES

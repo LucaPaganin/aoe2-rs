@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use crate::data::{
     AttackType, BuildingKind, NodeKind, ResourceKind, Stock, UnitClass, UnitKind, FARM_FOOD,
 };
+use crate::grid::SpatialGrid;
 use crate::map::Map;
 use crate::math::{Rect, TilePos, Vec2};
 use crate::path::find_path;
@@ -373,6 +374,8 @@ pub struct World {
     /// When set, every accepted command is appended here (for replays).
     pub log: Option<Vec<(u64, PlayerId, Command)>>,
     next_id: u32,
+    /// Spatial index for enemy searches, rebuilt every tick (derived data).
+    grid: SpatialGrid,
     /// Units that reached a garrison target this tick: (unit, building).
     entering: Vec<(EntityId, EntityId)>,
     /// Set while a [`Command::Queue`] is being applied.
@@ -398,6 +401,7 @@ impl World {
         let vision = (0..player_names.len())
             .map(|_| Vision::new(map.width, map.height, true))
             .collect();
+        let grid = SpatialGrid::new(map.width, map.height);
         Self {
             map,
             entities: BTreeMap::new(),
@@ -410,6 +414,7 @@ impl World {
             entering: Vec::new(),
             queueing: false,
             next_id: 1,
+            grid,
         }
     }
 
@@ -510,6 +515,7 @@ impl World {
         e.hp = kind.stats().hp;
         e.max_hp = e.hp;
         self.entities.insert(id, e);
+        self.grid.note_new(id);
         id
     }
 
@@ -547,6 +553,7 @@ impl World {
         }
         self.map.occupy(rect, Some(id));
         self.entities.insert(id, e);
+        self.grid.note_new(id);
         Some(id)
     }
 
@@ -631,24 +638,28 @@ impl World {
         radius: f32,
         buildings_only: bool,
     ) -> Option<EntityId> {
+        let me = owner?;
         let mut best: Option<(bool, f32, EntityId)> = None;
-        for e in self.entities.values() {
+        self.grid.for_each_enemy_near(me, pos, radius, |id| {
+            let Some(e) = self.entities.get(&id) else {
+                return;
+            };
             if !e.alive() || !self.is_enemy(owner, e) {
-                continue;
+                return;
             }
             if buildings_only && e.building_kind().is_none() {
-                continue;
+                return;
             }
             let d = e.footprint().dist_to_point(pos);
             if d > radius {
-                continue;
+                return;
             }
-            let is_building = e.building_kind().is_some();
-            let key = (is_building, d, e.id);
-            if best.is_none_or(|b| (key.0, key.1) < (b.0, b.1)) {
+            // Units before buildings, then nearest, then lowest id.
+            let key = (e.building_kind().is_some(), d, e.id);
+            if best.is_none_or(|b| key < b) {
                 best = Some(key);
             }
-        }
+        });
         best.map(|b| b.2)
     }
 
@@ -1310,6 +1321,7 @@ impl World {
         if self.winner.is_some() {
             return;
         }
+        self.grid.rebuild(&self.entities);
         let ids: Vec<EntityId> = self.entities.keys().copied().collect();
         for id in ids {
             let Some(mut e) = self.entities.remove(&id) else {
@@ -1711,6 +1723,7 @@ impl World {
             if next == Order::Idle {
                 u.next_orders.clear();
             }
+            self.grid.note_new(u.id);
             self.entities.insert(u.id, u);
         }
     }
@@ -3041,6 +3054,82 @@ mod tests {
         run(&mut w, 20.0);
         assert!(!w.entities.contains_key(&b));
         assert_eq!(w.winner, Some(0));
+    }
+
+    /// The grid answer must equal a scan of every entity, also when units have
+    /// moved since the snapshot and when something spawned mid-tick.
+    #[test]
+    fn enemy_search_matches_a_full_scan() {
+        fn scan(
+            w: &World,
+            owner: Option<PlayerId>,
+            pos: Vec2,
+            radius: f32,
+            bo: bool,
+        ) -> Option<EntityId> {
+            let mut best: Option<(bool, f32, EntityId)> = None;
+            for e in w.entities.values() {
+                if !e.alive() || !w.is_enemy(owner, e) || (bo && e.building_kind().is_none()) {
+                    continue;
+                }
+                let d = e.footprint().dist_to_point(pos);
+                if d > radius {
+                    continue;
+                }
+                let key = (e.building_kind().is_some(), d, e.id);
+                if best.is_none_or(|b| (key.0, key.1) < (b.0, b.1)) {
+                    best = Some(key);
+                }
+            }
+            best.map(|b| b.2)
+        }
+        let mut w = bare_world();
+        let mut rng = crate::rng::Rng::new(5);
+        for i in 0..120 {
+            let p = Vec2::new(rng.range(2, 30) as f32 + 0.5, rng.range(2, 30) as f32 + 0.5);
+            let kind = [UnitKind::Soldier, UnitKind::Archer, UnitKind::Rider][i % 3];
+            w.spawn_unit((i % 2) as PlayerId, kind, p);
+        }
+        w.spawn_building(1, BuildingKind::House, TilePos::new(20, 20), true);
+        w.spawn_building(0, BuildingKind::TownHall, TilePos::new(8, 8), true);
+        let ids: Vec<EntityId> = w
+            .entities
+            .values()
+            .filter(|e| e.owner == Some(0) && e.unit_kind().is_some())
+            .map(|e| e.id)
+            .collect();
+        w.issue(
+            0,
+            Command::Move {
+                units: ids,
+                target: Vec2::new(30.5, 30.5),
+            },
+        )
+        .unwrap();
+        for step in 0..40 {
+            w.step();
+            if step % 8 == 0 {
+                // Appears after the snapshot of the next tick is taken: must still be found.
+                w.grid.rebuild(&w.entities);
+                w.spawn_unit(1, UnitKind::Pikeman, Vec2::new(15.5, 15.5));
+            }
+            for owner in [Some(0), Some(1), None] {
+                for _ in 0..20 {
+                    let pos = Vec2::new(
+                        rng.range(0, 640) as f32 / 20.0,
+                        rng.range(0, 640) as f32 / 20.0,
+                    );
+                    let radius = rng.range(1, 90) as f32 / 10.0;
+                    for bo in [false, true] {
+                        assert_eq!(
+                            w.find_enemy_near_filtered(owner, pos, radius, bo),
+                            scan(&w, owner, pos, radius, bo),
+                            "step {step} owner {owner:?} pos {pos:?} radius {radius}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     fn fog_world() -> World {

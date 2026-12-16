@@ -6,8 +6,10 @@
 mod anim;
 mod art;
 mod fx;
+mod perf;
 mod platform;
 mod render;
+mod scene;
 mod sheets;
 mod sound;
 
@@ -149,6 +151,13 @@ pub struct Game {
     pub fog: render::FogLayer,
     /// Show the whole map regardless of fog (`--spectate`, `--nofog`).
     pub reveal_all: bool,
+    /// Frame profiler (`--perf`).
+    pub perf: perf::Perf,
+    /// Facings held fixed by a showcase scene (see `scene`); empty in a game.
+    pub pins: Vec<(EntityId, u8)>,
+    /// The browser reports no mouse position until the mouse first moves, so
+    /// it reads (0, 0): edge scrolling must wait for a real position.
+    mouse_live: bool,
     acc: f32,
     last_middle: Option<Vec2>,
 }
@@ -198,6 +207,9 @@ impl Game {
             sound: None,
             fog,
             reveal_all: spectate,
+            perf: perf::Perf::default(),
+            pins: Vec::new(),
+            mouse_live: false,
             acc: 0.0,
             last_middle: None,
         }
@@ -845,17 +857,23 @@ impl Game {
     fn update_camera(&mut self, dt: f32) {
         let speed = 900.0 * dt;
         let (mx, my) = mouse_position();
+        self.mouse_live |= (mx, my) != (0.0, 0.0);
+        let edge = self.mouse_live;
         let mut d = vec2(0.0, 0.0);
-        if is_key_down(KeyCode::Left) || (0.0..=3.0).contains(&mx) {
+        if is_key_down(KeyCode::Left) || (edge && (0.0..=3.0).contains(&mx)) {
             d.x -= speed;
         }
-        if is_key_down(KeyCode::Right) || (mx >= screen_width() - 3.0 && mx <= screen_width()) {
+        if is_key_down(KeyCode::Right)
+            || (edge && mx >= screen_width() - 3.0 && mx <= screen_width())
+        {
             d.x += speed;
         }
-        if is_key_down(KeyCode::Up) || (0.0..=3.0).contains(&my) {
+        if is_key_down(KeyCode::Up) || (edge && (0.0..=3.0).contains(&my)) {
             d.y -= speed;
         }
-        if is_key_down(KeyCode::Down) || (my >= screen_height() - 3.0 && my <= screen_height()) {
+        if is_key_down(KeyCode::Down)
+            || (edge && my >= screen_height() - 3.0 && my <= screen_height())
+        {
             d.y += speed;
         }
         self.cam.offset += d;
@@ -998,6 +1016,7 @@ impl Game {
         self.update_camera(dt);
         let buttons = self.buttons();
         self.handle_input(&buttons);
+        self.perf.mark("input");
 
         if !self.paused && self.world.winner.is_none() {
             self.acc += dt * self.speed();
@@ -1026,7 +1045,9 @@ impl Game {
                 self.acc -= DT;
                 steps += 1;
             }
+            self.perf.count("ticks", steps);
         }
+        self.perf.mark("sim");
 
         let world = &self.world;
         let (me, reveal) = (self.me, self.reveal_all);
@@ -1090,7 +1111,7 @@ fn window_conf() -> Conf {
 
 #[macroquad::main(window_conf)]
 async fn main() {
-    // Usage: ferrum-realms [seed] [--ai easy|normal|hard] [--spectate] [--fog] [--nofog] [--speed N] [--zoom Z] [--look X Y]
+    // Usage: ferrum-realms [seed] [--ai easy|normal|hard] [--spectate] [--fog] [--nofog] [--speed N] [--zoom Z] [--look X Y] [--perf] [--stress N] [--scene gallery]
     // In the browser the options come from the page URL (see `platform`).
     let args = platform::args();
     let seed = args
@@ -1169,6 +1190,14 @@ async fn main() {
         g.reveal_all = true;
         g.replay = Some((rp, 0));
         g
+    } else if value("--scene").as_deref() == Some("gallery") {
+        // Showcase for the automatic playtester: every unit, building and node.
+        let (world, pins) = scene::gallery();
+        let mut g = Game::from_world(world, seed, 0, false);
+        g.reveal_all = true;
+        g.pins = pins;
+        g.cam.center_on(WPos::new(13.0, 8.0));
+        g
     } else {
         Game::new(seed, spectate)
     };
@@ -1201,6 +1230,14 @@ async fn main() {
             game.cam.center_on(WPos::new(x, y));
         }
     }
+    // `--stress N`: N extra soldiers per side fighting in the middle of the
+    // map, for performance measurements (combine with `--perf`).
+    if let Some(n) = value("--stress").and_then(|v| v.parse::<usize>().ok()) {
+        mapgen::spawn_armies(&mut game.world, n);
+        game.reveal_all = true;
+        let (w, h) = (game.world.map.width as f32, game.world.map.height as f32);
+        game.cam.center_on(WPos::new(w / 2.0, h / 2.0));
+    }
     if !args.iter().any(|a| a == "--mute") {
         game.sound = sound::Sounds::load().await;
     }
@@ -1209,10 +1246,13 @@ async fn main() {
             game.speed_idx = n.min(SPEEDS.len() - 1);
         }
     }
+    game.perf = perf::Perf::new(args.iter().any(|a| a == "--perf"));
     loop {
+        game.perf.begin_frame();
         game.update();
         render::draw(&mut game);
         next_frame().await;
+        game.perf.end_frame();
     }
 }
 
