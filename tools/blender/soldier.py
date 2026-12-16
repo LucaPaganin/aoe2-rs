@@ -352,6 +352,13 @@ def setup_scene(samples, ortho):
     return co
 
 
+def frame_camera(cam, ortho):
+    """Aim the camera so the feet (z=0) land on FOOT_ROW: they project
+    target_z*cos(elev) metres below the image centre."""
+    target_z = (FOOT_ROW - CELL / 2) / CELL * ortho / math.cos(math.radians(ELEV))
+    cam.location += Vector((0, 0, target_z - 0.9))
+
+
 def main(argv):
     out = argv[0]
     samples = 24
@@ -367,11 +374,7 @@ def main(argv):
     # at 160 px cells (see calibrate.py); 128 px per tile and 0.81 tile tall.
     ortho = float(os.environ.get("ORTHO", "2.5"))
     cam = setup_scene(samples, ortho)
-    # Aim the camera so the feet (z=0) land on FOOT_ROW: the feet project
-    # target_z*cos(elev) metres below the image centre.
-    target_z = (FOOT_ROW - CELL / 2) / CELL * ortho / math.cos(math.radians(ELEV))
-    delta = Vector((0, 0, target_z - 0.9))
-    cam.location += delta
+    frame_camera(cam, ortho)
 
     anims = {"walk": 8, "attack": 10, "idle": 1}
     if quick:
