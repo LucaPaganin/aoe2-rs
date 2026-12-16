@@ -9,6 +9,7 @@ imports it into assets/units/, registers it in client/src/sheets.rs and marks
 the index. Standard library only.
 
     export GEMINI_API_KEY=...        # Google AI Studio key; never put it in the repo
+                                     # (not needed where a proxy injects x-goog-api-key)
     python3 tools/gen_sprites.py --dry-run          # what would be generated
     python3 tools/gen_sprites.py                    # step 1: the S sheet of every unit
     python3 tools/gen_sprites.py                    # step 2 (after checking the S sheets)
@@ -547,7 +548,11 @@ def main():
 
     key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
     if not key:
-        sys.exit("Set GEMINI_API_KEY (a Google AI Studio key) in your shell; it is never stored in the repo.")
+        # Behind a proxy that injects the x-goog-api-key header itself (the cloud
+        # environment's network secret) no local key exists: send a placeholder
+        # that the proxy overwrites. Without such a proxy the API answers 400.
+        key = "proxy-injected"
+        print("No GEMINI_API_KEY set: assuming the proxy injects the key.")
     if args.list_models:
         req = urllib.request.Request(f"{API}/models?pageSize=200", headers={"x-goog-api-key": key})
         with urllib.request.urlopen(req, timeout=60) as r:

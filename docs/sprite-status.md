@@ -14,7 +14,7 @@ West views (SW, W, NW) are mirrors and are never generated.
 | Soldier | ✅ | ✅ | ✅ | ✅ | ✅ | Front sheet is the style reference for every unit. |
 | Worker  | ✅ | ✅ | ✅ | ✅ | ✅ | Second version (brown trousers, rolled sleeves); replaced the first S/SE/E. |
 | Pikeman | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | |
-| Archer  | ✅ | ⬜ | ✅ | ✅ | ✅ | SE missing (the grid row was a second front view). NE is almost the same as N: regenerate it. |
+| Archer  | ✅ | ✅ | ✅ | ✅ | ✅ | SE and NE regenerated with the Gemini API (NE is now a three-quarter back view, distinct from N). |
 | Rider   | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | Wider than a foot unit: needs a bigger import cell. |
 | Ram     | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | Wider than a foot unit: needs a bigger import cell; wheels roll instead of steps. |
 
