@@ -7,7 +7,7 @@
 //! (`include_bytes!`) so the browser build needs no file access.
 
 use macroquad::prelude::*;
-use realms_sim::{BuildingKind, UnitKind};
+use realms_sim::{BuildingKind, NodeKind, UnitKind};
 
 use crate::art::{player_rgb, C};
 
@@ -309,9 +309,399 @@ pub fn frames(png: &[u8], player: u8) -> (usize, Vec<Vec<u8>>) {
     (h, frames)
 }
 
-/// Row of the planted foot in a cell of `cell` px (148 of 160).
+/// Scaffolding images by footprint size (tiles): same for every player.
+pub const SCAFFOLD_IMAGES: &[(i32, &[u8])] = &[
+    (
+        2,
+        include_bytes!("../../../assets/units/building_scaffold_2.png"),
+    ),
+    (
+        3,
+        include_bytes!("../../../assets/units/building_scaffold_3.png"),
+    ),
+];
+
+/// What a worker is doing with its hands; picks the work sheet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum WorkKind {
+    Chop,
+    Mine,
+    Forage,
+    Farm,
+    Build,
+}
+
+/// Work strips (`tools/blender`, `[unit.*.actions.*]`): kind, work, view.
+/// A unit without an entry for its work keeps the procedural lean.
+pub const WORK_SHEETS: &[(UnitKind, WorkKind, View, &[u8])] = &[
+    (
+        UnitKind::Worker,
+        WorkKind::Chop,
+        View::S,
+        include_bytes!("../../../assets/units/worker_chop_s.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Chop,
+        View::SE,
+        include_bytes!("../../../assets/units/worker_chop_se.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Chop,
+        View::E,
+        include_bytes!("../../../assets/units/worker_chop_e.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Chop,
+        View::NE,
+        include_bytes!("../../../assets/units/worker_chop_ne.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Chop,
+        View::N,
+        include_bytes!("../../../assets/units/worker_chop_n.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Mine,
+        View::S,
+        include_bytes!("../../../assets/units/worker_mine_s.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Mine,
+        View::SE,
+        include_bytes!("../../../assets/units/worker_mine_se.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Mine,
+        View::E,
+        include_bytes!("../../../assets/units/worker_mine_e.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Mine,
+        View::NE,
+        include_bytes!("../../../assets/units/worker_mine_ne.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Mine,
+        View::N,
+        include_bytes!("../../../assets/units/worker_mine_n.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Forage,
+        View::S,
+        include_bytes!("../../../assets/units/worker_forage_s.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Forage,
+        View::SE,
+        include_bytes!("../../../assets/units/worker_forage_se.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Forage,
+        View::E,
+        include_bytes!("../../../assets/units/worker_forage_e.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Forage,
+        View::NE,
+        include_bytes!("../../../assets/units/worker_forage_ne.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Forage,
+        View::N,
+        include_bytes!("../../../assets/units/worker_forage_n.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Farm,
+        View::S,
+        include_bytes!("../../../assets/units/worker_farm_s.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Farm,
+        View::SE,
+        include_bytes!("../../../assets/units/worker_farm_se.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Farm,
+        View::E,
+        include_bytes!("../../../assets/units/worker_farm_e.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Farm,
+        View::NE,
+        include_bytes!("../../../assets/units/worker_farm_ne.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Farm,
+        View::N,
+        include_bytes!("../../../assets/units/worker_farm_n.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Build,
+        View::S,
+        include_bytes!("../../../assets/units/worker_build_s.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Build,
+        View::SE,
+        include_bytes!("../../../assets/units/worker_build_se.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Build,
+        View::E,
+        include_bytes!("../../../assets/units/worker_build_e.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Build,
+        View::NE,
+        include_bytes!("../../../assets/units/worker_build_ne.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Build,
+        View::N,
+        include_bytes!("../../../assets/units/worker_build_n.png"),
+    ),
+];
+
+/// 3D renders of world objects (`tools/blender`, `[node.*]`): kind, depletion
+/// stage (0 = full), variant, PNG. A kind with no entry here is painted.
+pub const NODE_IMAGES: &[(NodeKind, usize, usize, &[u8])] = &[
+    (
+        NodeKind::Tree,
+        0,
+        0,
+        include_bytes!("../../../assets/nodes/tree_full_0.png"),
+    ),
+    (
+        NodeKind::Tree,
+        0,
+        1,
+        include_bytes!("../../../assets/nodes/tree_full_1.png"),
+    ),
+    (
+        NodeKind::Tree,
+        0,
+        2,
+        include_bytes!("../../../assets/nodes/tree_full_2.png"),
+    ),
+    (
+        NodeKind::Tree,
+        0,
+        3,
+        include_bytes!("../../../assets/nodes/tree_full_3.png"),
+    ),
+    (
+        NodeKind::Tree,
+        0,
+        4,
+        include_bytes!("../../../assets/nodes/tree_full_4.png"),
+    ),
+    (
+        NodeKind::Tree,
+        0,
+        5,
+        include_bytes!("../../../assets/nodes/tree_full_5.png"),
+    ),
+    (
+        NodeKind::Tree,
+        1,
+        0,
+        include_bytes!("../../../assets/nodes/tree_stump_0.png"),
+    ),
+    (
+        NodeKind::Berries,
+        0,
+        0,
+        include_bytes!("../../../assets/nodes/berries_full_0.png"),
+    ),
+    (
+        NodeKind::Berries,
+        0,
+        1,
+        include_bytes!("../../../assets/nodes/berries_full_1.png"),
+    ),
+    (
+        NodeKind::Berries,
+        1,
+        0,
+        include_bytes!("../../../assets/nodes/berries_picked_0.png"),
+    ),
+    (
+        NodeKind::Berries,
+        1,
+        1,
+        include_bytes!("../../../assets/nodes/berries_picked_1.png"),
+    ),
+    (
+        NodeKind::StoneMine,
+        0,
+        0,
+        include_bytes!("../../../assets/nodes/stone_full_0.png"),
+    ),
+    (
+        NodeKind::StoneMine,
+        0,
+        1,
+        include_bytes!("../../../assets/nodes/stone_full_1.png"),
+    ),
+    (
+        NodeKind::StoneMine,
+        0,
+        2,
+        include_bytes!("../../../assets/nodes/stone_full_2.png"),
+    ),
+    (
+        NodeKind::StoneMine,
+        1,
+        0,
+        include_bytes!("../../../assets/nodes/stone_half_0.png"),
+    ),
+    (
+        NodeKind::StoneMine,
+        1,
+        1,
+        include_bytes!("../../../assets/nodes/stone_half_1.png"),
+    ),
+    (
+        NodeKind::StoneMine,
+        1,
+        2,
+        include_bytes!("../../../assets/nodes/stone_half_2.png"),
+    ),
+    (
+        NodeKind::StoneMine,
+        2,
+        0,
+        include_bytes!("../../../assets/nodes/stone_low_0.png"),
+    ),
+    (
+        NodeKind::StoneMine,
+        2,
+        1,
+        include_bytes!("../../../assets/nodes/stone_low_1.png"),
+    ),
+    (
+        NodeKind::StoneMine,
+        2,
+        2,
+        include_bytes!("../../../assets/nodes/stone_low_2.png"),
+    ),
+    (
+        NodeKind::GoldMine,
+        0,
+        0,
+        include_bytes!("../../../assets/nodes/gold_full_0.png"),
+    ),
+    (
+        NodeKind::GoldMine,
+        0,
+        1,
+        include_bytes!("../../../assets/nodes/gold_full_1.png"),
+    ),
+    (
+        NodeKind::GoldMine,
+        0,
+        2,
+        include_bytes!("../../../assets/nodes/gold_full_2.png"),
+    ),
+    (
+        NodeKind::GoldMine,
+        1,
+        0,
+        include_bytes!("../../../assets/nodes/gold_half_0.png"),
+    ),
+    (
+        NodeKind::GoldMine,
+        1,
+        1,
+        include_bytes!("../../../assets/nodes/gold_half_1.png"),
+    ),
+    (
+        NodeKind::GoldMine,
+        1,
+        2,
+        include_bytes!("../../../assets/nodes/gold_half_2.png"),
+    ),
+    (
+        NodeKind::GoldMine,
+        2,
+        0,
+        include_bytes!("../../../assets/nodes/gold_low_0.png"),
+    ),
+    (
+        NodeKind::GoldMine,
+        2,
+        1,
+        include_bytes!("../../../assets/nodes/gold_low_1.png"),
+    ),
+    (
+        NodeKind::GoldMine,
+        2,
+        2,
+        include_bytes!("../../../assets/nodes/gold_low_2.png"),
+    ),
+];
+
+/// Where the base of a world object sits in its image, in tiles from the
+/// top-left (the same numbers as in `manifest.toml`'s `[node.*] anchor`).
+pub fn node_anchor(kind: NodeKind) -> (f32, f32) {
+    match kind {
+        NodeKind::Tree => (0.7, 1.45),
+        NodeKind::Berries => (0.5, 0.6),
+        NodeKind::GoldMine | NodeKind::StoneMine => (0.6, 0.7),
+    }
+}
+
+/// A decoded world-object image at atlas resolution, with its size in tiles.
+pub struct NodeImage {
+    pub w: usize,
+    pub h: usize,
+    pub px: Vec<u8>,
+    pub wt: f32,
+    pub ht: f32,
+}
+
+/// Decodes a node image (no team colour: world objects are neutral).
+pub fn node_image(png: &[u8]) -> NodeImage {
+    let (w, h, px) = decode(png, 0);
+    assert!(w % 2 == 0 && h % 2 == 0, "bad node image size {w}x{h}");
+    NodeImage {
+        w: w / 2,
+        h: h / 2,
+        px: halve(&px, w, 0, w, h),
+        wt: w as f32 / SHEET_PPU,
+        ht: h as f32 / SHEET_PPU,
+    }
+}
+
+/// Row of the planted foot in a cell of `cell` px (148 of 160; 0.8 of a big cell).
 pub fn foot_y(cell: usize) -> f32 {
-    cell as f32 * 37.0 / 40.0
+    // Big cells (rider, ram) plant higher: their near hooves and wheels reach
+    // far below the centre point (`scene.py::setup_render` has the same rule).
+    cell as f32 * if cell > CELL { 0.8 } else { 37.0 / 40.0 }
 }
 
 /// A decoded building image: RGBA8 at the atlas resolution plus its size in

@@ -4,8 +4,12 @@ Which unit sheets exist and which still need to be generated. Update this
 table in the same commit that adds or replaces a sheet. Spec, import steps and
 prompts: [`sprites.md`](sprites.md).
 
+> **2026-12-16:** every sheet and building image below was replaced by 3D
+> renders made with `tools/blender/build.py` ([`sprite-pipeline.md`](sprite-pipeline.md)).
+> The notes in the table describe the superseded Gemini art.
+
 Legend: ✅ in the game (`assets/units/`, listed in `client/src/sheets.rs`) ·
-🎨 raw art ready in `assets/raw/`, not imported yet · ⬜ to generate.
+🎨 raw art ready (the old `assets/raw/` is gone from the tree, see `sprites.md`) · ⬜ to generate.
 West views (SW, W, NW) are mirrors and are never generated.
 `tools/gen_sprites.py` reads this table to find what to generate and updates it.
 

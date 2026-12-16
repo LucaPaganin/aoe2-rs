@@ -212,6 +212,65 @@ def analyze_assets(assets, ppu, add):
     return {"units": rows, "poses": pose_rows, "buildings": brows}
 
 
+def analyze_ground(assets, ppu, add):
+    """Ground contact, from the shipped images: where the lowest opaque row of
+    each object sits against the row the client plants on the ground (the
+    entity position, where the contact shadow is drawn). Catches objects that
+    float above their shadow or sink into the ground.
+      units      foot row of the cell (sheets.rs foot_y)
+      nodes      the anchor of sheets.rs node_anchor
+      buildings  the bottom edge of the image (the footprint's south edge)"""
+    src = (ROOT / "crates/client/src/sheets.rs").read_text()
+    anchors = {}
+    body = src[src.index("pub fn node_anchor"):]
+    body = body[:body.index("\n}\n")]
+    for kind, name in (("Tree", "tree"), ("Berries", "berries"), ("GoldMine", "gold"), ("StoneMine", "stone")):
+        m = re.search(rf"NodeKind::{kind}\b[^=(]*=> \(([\d.]+), ([\d.]+)\)", body)
+        if m:
+            anchors[name] = float(m.group(2))
+    nodes_dir = assets.parent / "nodes"
+    bad = 0
+
+    def lowest(a):
+        rows = np.nonzero((a[..., 3] > 15).any(axis=1))[0]
+        return int(rows[-1]) + 1 if len(rows) else None
+
+    def check(label, low, plant, lo, hi):
+        nonlocal bad
+        if low is None:
+            return
+        d = (low - plant) / ppu
+        if d < -lo or d > hi:
+            bad += 1
+            kind = "floats above the ground" if d < 0 else "sinks below the ground"
+            add("warn", "ground", f"{label}: lowest opaque row is {abs(d):.2f} tiles {'above' if d < 0 else 'below'} the planted row: {kind}")
+
+    if nodes_dir.is_dir():
+        for f in sorted(nodes_dir.glob("*.png")):
+            name = f.stem.split("_")[0]
+            if name in anchors:
+                check(f"node {f.stem}", lowest(np.asarray(Image.open(f).convert("RGBA"))), anchors[name] * ppu, 0.10, 0.25)
+    for f in sorted(assets.glob("building_*.png")):
+        if "scaffold" in f.name:
+            continue
+        a = np.asarray(Image.open(f).convert("RGBA"))
+        check(f"building {f.stem.replace('building_', '')}", lowest(a), a.shape[0], 0.10, 0.02)
+    for f in sorted(assets.glob("*_*.png")):
+        if f.name.startswith("building_") or "_" not in f.stem:
+            continue
+        kind, view = f.stem.rsplit("_", 1)
+        if view not in ("n", "ne", "e", "se", "s"):
+            continue
+        a = np.asarray(Image.open(f).convert("RGBA"))
+        cell = a.shape[0]
+        plant = cell * (0.8 if cell > 160 else 37 / 40)
+        lows = sorted(l for l in (lowest(a[:, i * cell:(i + 1) * cell]) for i in range(a.shape[1] // cell)) if l)
+        if lows:
+            check(f"unit {f.stem}", lows[len(lows) // 2], plant, 0.12, 0.30)
+    if not bad:
+        add("ok", "ground", "ground contact: every unit, resource and building rests on its planted row")
+
+
 def contact_sheet(files, out_path, cols=2, size=(640, 360)):
     ims = [Image.open(f).convert("RGB").resize(size, Image.LANCZOS) for f in files]
     rows = (len(ims) + cols - 1) // cols
@@ -235,6 +294,44 @@ def crops(shot_path, out_path, n=3, w=320, h=180, scale=3):
         sheet.paste(t, (x, 0))
         x += t.width
     sheet.save(out_path)
+
+
+def analyze_work(run, shots, add):
+    """`work` scenario: bursts of screenshots of workers at work. For each burst
+    count how many consecutive frames differ in the game area and how many
+    distinct poses the moving region shows; a worker that rocks or freezes
+    shows few distinct poses. Also saves a frame strip of the moving region."""
+    import numpy as np
+    bursts = {}
+    for s in shots:
+        m = re.match(r"(work-[a-z]+)-(\d+)$", s["name"])
+        if m:
+            bursts.setdefault(m.group(1), []).append(run / s["file"])
+    out = {}
+    for name, files in bursts.items():
+        ims = [np.asarray(Image.open(f).convert("RGB"), dtype=np.int16)[30:545] for f in sorted(files)]
+        diffs = [np.abs(a - b).sum(axis=2) > 40 for a, b in zip(ims, ims[1:])]
+        changed = sum(1 for d in diffs if d.sum() > 20)
+        moving = np.zeros_like(diffs[0])
+        for d in diffs:
+            moving |= d
+        ys, xs = np.nonzero(moving)
+        if len(ys) == 0:
+            add("warn", "work", f"{name}: nothing moved in {len(ims)} frames (no worker at work in view?)")
+            continue
+        cy, cx = int(np.median(ys)), int(np.median(xs))
+        y0, x0 = max(cy - 40, 0), max(cx - 40, 0)
+        crop = [im[y0:y0 + 80, x0:x0 + 80] for im in ims]
+        distinct = len({c.astype(np.uint8).tobytes() for c in crop})
+        out[name] = {"frames": len(ims), "changed_pairs": changed, "distinct_crops": distinct, "crop": [x0, y0 + 30, 80, 80]}
+        strip = Image.new("RGB", (80 * len(crop), 80))
+        for i, c in enumerate(crop):
+            strip.paste(Image.fromarray(c.astype(np.uint8)), (80 * i, 0))
+        (run / "sheets").mkdir(exist_ok=True)
+        strip.resize((strip.width * 2, strip.height * 2), Image.NEAREST).save(run / "sheets" / f"{name}-strip.png")
+        sev = "ok" if distinct >= max(4, len(ims) // 3) else "warn"
+        add(sev, "work", f"{name}: {changed} of {len(ims) - 1} frame pairs differ; {distinct} distinct images in the busiest 80x80 region (strip in sheets/{name}-strip.png)")
+    return out
 
 
 def main():
@@ -340,6 +437,7 @@ def main():
     art = None
     if assets_dir.is_dir() and consts.get("sheet_ppu"):
         art = analyze_assets(assets_dir, consts["sheet_ppu"], add)
+        analyze_ground(assets_dir, consts["sheet_ppu"], add)
         add("info", "sprites", f"art checked in {assets_dir}: {len(art['units'])} unit views, {len(art['buildings'])} building images")
 
     # --- screenshots -----------------------------------------------------
@@ -352,6 +450,9 @@ def main():
         if st["object_share"] < 0.008:
             add("warn", "camera", f"{s['name']}: the view shows almost only bare ground ({st['object_share']*100:.2f} % of pixels are objects); the scripted camera missed the action", s["file"])
     (run / "sheets").mkdir(exist_ok=True)
+    if raw["scenario"] == "work":
+        analyze_work(run, shots, add)
+        shots = [s for s in shots if s["name"].endswith("-00")]
     if shots:
         contact_sheet([run / s["file"] for s in shots], run / "sheets" / "overview.png")
         for s in shots:

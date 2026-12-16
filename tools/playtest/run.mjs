@@ -127,6 +127,22 @@ const SCENARIOS = {
       }
     },
   },
+  // Workers at work: a real match (AI against AI, fixed seed) with the camera
+  // parked on the home base, then bursts of screenshots a fraction of a second
+  // apart. analyze.py cuts the same crop out of each burst frame and checks
+  // that the worker pose really changes (chop/mine/build cycle) and that the
+  // sprite is not just rocking. `--look X,Y` and `--zoom Z` move the camera.
+  work: {
+    query: `seed=7&spectate&speed=2&zoom=${opt("zoom", "2")}&look=${opt("look", "20,19")}&mute&perf`,
+    async script(g) {
+      await g.mouseToCentre();
+      for (const [name, at] of [["early", 0.25], ["later", 0.7]]) {
+        await g.waitUntil(seconds * at);
+        await g.burst("work-" + name, Number(opt("burst", "16")), Number(opt("gap", "70")));
+      }
+      await g.waitUntil(seconds);
+    },
+  },
   // Worst case: hundreds of soldiers per side fighting, everything visible.
   stress: {
     query: `seed=7&spectate&mute&perf&zoom=1&stress=${opt("stress", "300")}`,
@@ -187,6 +203,13 @@ async function main() {
       const file = `shots/${name}.png`;
       await page.screenshot({ path: path.join(out, file) });
       shots.push({ name, file, at: (Date.now() - started) / 1000 });
+    },
+    // A quick series of screenshots (a frame strip) `gap` ms apart.
+    burst: async (name, n, gap) => {
+      for (let i = 0; i < n; i++) {
+        await g.shot(`${name}-${String(i).padStart(2, "0")}`);
+        await sleep(gap);
+      }
     },
     // Click on the minimap at a world tile: the camera jumps there.
     minimap: async ([x, y]) => {

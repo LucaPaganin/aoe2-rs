@@ -7,7 +7,7 @@ match each other. Goal: Luca tests less, and every build (main or a PR preview)
 gets the same first pass before a human looks at it.
 
 Status (2026-12-16): phase 1 done (`match`, `stress`); phase 2 half done
-(`gallery` and the asset checks exist and ran on main and on PR #17; `walk`,
+(`gallery`, `work` and the asset checks exist and ran on main and on PR #17; `walk`,
 video analysis and CI are not built). Phases are listed at the end with the gate
 to pass before starting the next. How to run it: `tools/playtest/README.md`.
 
@@ -63,8 +63,20 @@ wall-clock effects (frame pacing), and a regression diff is meaningful.
 | `match`   | `spectate`, AI vs AI, seed 7, game speed 3, 90 s wall, zoom 1 and 2, fog on | frame cost over a real game, hitches, start-up, flicker, sharpness in situ | 1 |
 | `stress`  | `stress=N` (N soldiers per side fighting, reveal all), zoom 0.5/1   | worst case CPU, draw cost, clutter     | 1 |
 | `gallery` (built) | `scene=gallery`: each unit kind x 5 views x idle, plus every building, team 0 and 1, zoom 1/1.5/2 | sprite consistency, scale, colour, sharpness, team colour | 2 |
+| `work` (built) | real match, seed 7, camera parked on the home forest; two bursts of 16 screenshots 70 ms apart (`--look X,Y --zoom Z --burst N --gap MS` to move it) | workers at work really change pose (chop/mine/build cycle) instead of rocking; frame strip in `sheets/work-*-strip.png` | 2 |
 | `walk`    | units walking a fixed route, camera still, video at full rate       | gait, foot sliding, turn flicker, rigid poses | 2 |
 | `fight`   | two small squads in contact, video                                  | attack/death animation exists, hit feedback | 3 (needs art phase 2) |
+
+### Ground contact (assets, no screenshot needed)
+
+`analyze.py` compares the lowest opaque row of every unit, resource node and
+building image with the row the client plants on the ground (unit foot row,
+`node_anchor`, bottom edge for buildings). More than 0.10 tiles above (floating)
+or 0.25 below (sinking) is a **warn** in area `ground`. It found the first
+version of the 3D trees, berries and ore floating (the node crop used the wrong
+foot row) and buildings that stand 0.2 to 0.7 tiles above their footprint edge.
+The contact shadow position lives in `render.rs` (node arm of the shadow loop):
+keep it on the planted row, a shadow lower than the base also reads as floating.
 
 ## Metrics and thresholds
 

@@ -10,6 +10,7 @@ use realms_sim::UnitKind;
 use crate::anim::{self, idle_pose, walk_pose};
 use crate::art::{self, Sprite, MILL_HUB};
 use crate::fx;
+use crate::sheets::WorkKind;
 use crate::{Action, Button, Camera, Game, Icon, Mode, MINIMAP, PANEL_H, TOP_BAR};
 
 const PANEL_BG: Color = Color::new(0.16, 0.12, 0.08, 0.97);
@@ -157,18 +158,18 @@ pub fn draw(game: &mut Game) {
     // How far the sim clock is into the current tick: units are drawn between
     // their last two tick positions.
     game.perf.mark("update");
-    anim::update(&mut game.anim, &game.world, dt, game.acc / DT);
+    let sim_dt = if game.paused || game.world.winner.is_some() {
+        0.0
+    } else {
+        dt * game.speed()
+    };
+    anim::update(&mut game.anim, &game.world, dt, sim_dt, game.acc / DT);
     for &(id, dir) in &game.pins {
         if let Some(a) = game.anim.get_mut(&id) {
             a.pin_facing(dir);
         }
     }
     game.perf.mark("anim");
-    let sim_dt = if game.paused || game.world.winner.is_some() {
-        0.0
-    } else {
-        dt * game.speed()
-    };
     game.fx.update(&fx::Frame {
         world: &game.world,
         anim: &game.anim,
@@ -362,15 +363,23 @@ fn draw_entities(game: &Game) -> usize {
                     );
                 }
             }
-            EntityKind::Node(_) => {
-                let p = cam.to_screen(WPos::new(e.pos.x + 0.08, e.pos.y + 0.32));
+            EntityKind::Node(k) => {
+                // The 3D node images plant their base on the entity position,
+                // so the contact shadow sits right there (not below it: a
+                // shadow that is lower than the base makes the object float).
+                let (dy, rx, ry) = match k {
+                    NodeKind::Tree => (0.03, 0.30, 0.10),
+                    NodeKind::Berries => (0.05, 0.34, 0.12),
+                    NodeKind::GoldMine | NodeKind::StoneMine => (0.10, 0.50, 0.17),
+                };
+                let p = cam.to_screen(WPos::new(e.pos.x, e.pos.y + dy));
                 draw_ellipse(
                     p.x,
                     p.y,
-                    t * 0.42,
-                    t * 0.15,
+                    t * rx,
+                    t * ry,
                     0.0,
-                    Color::new(0.0, 0.0, 0.0, 0.22),
+                    Color::new(0.0, 0.0, 0.0, 0.28),
                 );
             }
             _ => {}
@@ -500,9 +509,9 @@ fn draw_rally(game: &Game, from: WPos, rally: WPos) {
 }
 
 fn draw_node(game: &Game, e: &Entity, k: NodeKind) {
-    let sprite = game.art.node(k, e.id.0);
-    // Depleting nodes shrink a little.
     let full = k.initial_amount();
+    let sprite = game.art.node(k, e.id.0, (e.amount / full).clamp(0.0, 1.0));
+    // Depleting nodes shrink a little.
     let fade = if k == NodeKind::Tree {
         1.0
     } else {
@@ -523,6 +532,9 @@ fn draw_building(game: &Game, e: &Entity, k: BuildingKind) {
     let sprite = &game.art.buildings[&(k, owner)];
     let anchor = WPos::new(e.rect.x as f32, e.rect.y as f32);
     if !e.is_complete() {
+        // Foundation, then the building rising out of it, then the scaffolding
+        // around it, which fades away at the very end.
+        draw_foundation(game, e);
         draw_sprite_partial(
             game,
             sprite,
@@ -530,7 +542,13 @@ fn draw_building(game: &Game, e: &Entity, k: BuildingKind) {
             0.12 + 0.88 * e.progress,
             Color::new(1.0, 0.95, 0.85, 0.92),
         );
-        draw_scaffold(game, e);
+        match game.art.scaffolds.get(&k.stats().size) {
+            Some(scaffold) => {
+                let a = ((1.0 - e.progress) / SCAFFOLD_FADE).clamp(0.0, 1.0);
+                draw_sprite(game, scaffold, anchor, Color::new(1.0, 1.0, 1.0, a), false);
+            }
+            None => draw_scaffold(game, e),
+        }
         return;
     }
     let tint = if k == BuildingKind::Farm {
@@ -545,6 +563,20 @@ fn draw_building(game: &Game, e: &Entity, k: BuildingKind) {
     }
 }
 
+/// Share of the work, at the end, over which the scaffolding fades out.
+const SCAFFOLD_FADE: f32 = 0.2;
+
+/// Packed earth where a building is going up.
+fn draw_foundation(game: &Game, e: &Entity) {
+    let t = game.cam.tile_px();
+    let r = e.rect;
+    let s = game.cam.to_screen(WPos::new(r.x as f32, r.y as f32));
+    let (w, h) = (r.w as f32 * t, r.h as f32 * t);
+    draw_rectangle(s.x, s.y, w, h, Color::new(0.33, 0.24, 0.15, 0.85));
+    draw_rectangle_lines(s.x, s.y, w, h, 2.0, Color::new(0.2, 0.14, 0.08, 0.9));
+}
+
+/// Fallback scaffolding (lines) for sizes without an image.
 fn draw_scaffold(game: &Game, e: &Entity) {
     let t = game.cam.tile_px();
     let r = e.rect;
@@ -596,7 +628,7 @@ fn draw_sails(game: &Game, anchor: WPos, overhang: f32) {
 fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
     let owner = e.owner.unwrap_or(0);
     let anim = game.anim.get(&e.id).copied().unwrap_or_default();
-    let (sprite, flip) = game
+    let (mut sprite, mut flip) = game
         .art
         .unit(k, owner, anim.dir8, anim.facing_left, anim.frame());
     // Poses: strikes are driven by the attack cooldown (1 right after a hit,
@@ -613,6 +645,31 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
         }
     ) && !anim.moving;
     let building = matches!(e.order, Order::Build { .. }) && !anim.moving;
+    // A work sheet, when there is one, replaces the walk frame and the lean.
+    let work_kind = match e.order {
+        Order::Gather {
+            node,
+            resource,
+            returning: false,
+        } if !anim.moving => match resource {
+            ResourceKind::Wood => Some(WorkKind::Chop),
+            ResourceKind::Gold | ResourceKind::Stone => Some(WorkKind::Mine),
+            // Food comes from berry bushes or from a farm (a building).
+            ResourceKind::Food => match game.world.entities.get(&node).map(|n| &n.kind) {
+                Some(EntityKind::Building(_)) => Some(WorkKind::Farm),
+                _ => Some(WorkKind::Forage),
+            },
+        },
+        Order::Build { .. } if !anim.moving => Some(WorkKind::Build),
+        _ => None,
+    };
+    let work_sheet = work_kind.and_then(|w| {
+        game.art
+            .work_frame(k, w, owner, anim.dir8, anim.work_phase(e.id))
+    });
+    if let Some((s, f)) = work_sheet {
+        (sprite, flip) = (s, f);
+    }
     let (mut lean, mut lunge) = (0.0f32, 0.0f32);
     if attacking && e.cooldown > 0.0 {
         let phase = (e.cooldown / k.stats().cooldown).clamp(0.0, 1.0);
@@ -630,10 +687,10 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
                 lunge = 0.06 * strike;
             }
         }
-    } else if gathering && k == UnitKind::Worker {
+    } else if gathering && k == UnitKind::Worker && work_sheet.is_none() {
         lean = 0.3 * (time * 7.0 + seed).sin();
         lunge = 0.02 * (time * 7.0 + seed).sin().max(0.0);
-    } else if building {
+    } else if building && work_sheet.is_none() {
         lean = 0.25 * (time * 10.0 + seed).sin().abs();
     }
     // Walking and standing get a procedural pose on top of the sheet frame;
@@ -924,7 +981,7 @@ fn portrait(game: &Game, e: &Entity) -> Option<Sprite> {
     match e.kind {
         EntityKind::Unit(k) => Some(*game.art.unit(k, e.owner.unwrap_or(0), 0, false, 0).0),
         EntityKind::Building(k) => game.art.buildings.get(&(k, e.owner.unwrap_or(0))).copied(),
-        EntityKind::Node(k) => Some(*game.art.node(k, e.id.0)),
+        EntityKind::Node(k) => Some(*game.art.node(k, e.id.0, 1.0)),
     }
 }
 

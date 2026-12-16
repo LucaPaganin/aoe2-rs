@@ -1,6 +1,6 @@
 # Ferrum Realms — art direction and animation pipeline
 
-Status: **proposal, waiting for a decision** (2026-12-16, revised the same day
+Status: **decided: 3D rendered sprites (option C), see [`sprite-pipeline.md`](sprite-pipeline.md)**. Original status line: proposal, waiting for a decision (2026-12-16, revised the same day
 for a tight AI-generation budget: see section 4.1 and the tiers in section 8). Nothing in this file
 is built yet. It is meant to be read before any further sprite generation or
 animation work: the point is to choose a method that scales, then prove it on
