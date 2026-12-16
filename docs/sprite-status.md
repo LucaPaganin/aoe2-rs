@@ -24,7 +24,9 @@ then SE, E, NE, N from that S sheet.
 ## Buildings
 
 One image per building, no views (see "Buildings" in `sprites.md`). Sketches
-in `assets/sketches/building_*.png`. The game cannot load them yet.
+in `assets/sketches/building_*.png`. The game loads them from `BUILDING_SHEETS`
+in `client/src/sheets.rs` (kinds without an image keep their painter). Import
+with `import_sheet --building SIZE`, see `sprites.md`.
 
 | Building       | Image | Notes |
 |----------------|-------|-------|

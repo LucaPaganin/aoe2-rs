@@ -358,8 +358,19 @@ impl Art {
         for player in 0..2u8 {
             let pc = player_rgb(player);
             for kind in BuildingKind::ALL {
-                let (canvas, overhang) = paint_building(kind, pc);
-                buildings.insert((kind, player), p.add(canvas, 0.0, overhang));
+                let sprite = match sheets::BUILDING_SHEETS.iter().find(|(k, _)| *k == kind) {
+                    Some(&(_, png)) => {
+                        let size = kind.stats().size;
+                        let b = sheets::building(png, player, size);
+                        let (wt, ht) = (size as f32, size as f32 + b.overhang);
+                        p.place(b.w, b.h, &b.px, wt, ht, 0.0, b.overhang)
+                    }
+                    None => {
+                        let (canvas, overhang) = paint_building(kind, pc);
+                        p.add(canvas, 0.0, overhang)
+                    }
+                };
+                buildings.insert((kind, player), sprite);
             }
             for &(kind, view, png) in sheets::SHEETS {
                 let half = sheets::CELL / 2;

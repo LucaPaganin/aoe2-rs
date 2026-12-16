@@ -20,6 +20,13 @@
 //! `assets/units/pikeman_{view}.png`. `--save-bands assets/raw/pikeman_{view}.png`
 //! also writes every row as its own raw PNG, so the repo keeps one raw file per
 //! view whatever way the art was made.
+//!
+//! **Building mode** (`--building SIZE`): the input is ONE building on magenta.
+//! The figure is scaled so its width is `SIZE` tiles (the footprint, 128 px per
+//! tile), its bottom edge becomes the bottom of the image and the rest rises
+//! above the footprint as the overhang. Output: RGBA PNG `SIZE*128` px wide and
+//! `(SIZE + overhang)*128` px tall; the client derives the overhang from the
+//! height. `SIZE` is the building's footprint from `crates/sim/src/data.rs`.
 
 use macroquad::texture::Image;
 
@@ -32,6 +39,7 @@ fn main() {
     let mut height = 112.0f32;
     let mut rows: Vec<String> = Vec::new();
     let mut save_bands: Option<String> = None;
+    let mut building: Option<usize> = None;
     let mut files = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -42,6 +50,13 @@ fn main() {
                 let v = it.next().expect("--rows view,view,...");
                 rows = v.split(',').map(|r| r.trim().to_lowercase()).collect();
             }
+            "--building" => {
+                building = Some(
+                    it.next()
+                        .and_then(|v| v.parse().ok())
+                        .expect("--building SIZE"),
+                )
+            }
             "--save-bands" => save_bands = Some(it.next().expect("--save-bands PATTERN").clone()),
             _ => files.push(a.clone()),
         }
@@ -49,7 +64,8 @@ fn main() {
     let [input, output] = files.as_slice() else {
         eprintln!(
             "usage: import_sheet <raw.png> <out.png> [--frames N] [--height PX]\n       \
-             import_sheet <grid.png> <out_{{view}}.png> --rows se,e,ne,n [--save-bands raw_{{view}}.png]"
+             import_sheet <grid.png> <out_{{view}}.png> --rows se,e,ne,n [--save-bands raw_{{view}}.png]\n       \
+             import_sheet <building.png> <out.png> --building SIZE"
         );
         std::process::exit(2);
     };
@@ -71,6 +87,10 @@ fn main() {
         .collect();
     let keyed = chroma_key(&src, w, h);
 
+    if let Some(size) = building {
+        import_building(&keyed, w, h, size, output);
+        return;
+    }
     if rows.is_empty() {
         import_strip(&keyed, w, h, frames, height, output);
         return;
@@ -154,7 +174,56 @@ fn import_strip(keyed: &[[f32; 4]], w: usize, h: usize, frames: usize, height: f
             }
         }
     }
-    let mut px = vec![[0u8; 4]; out_w * CELL];
+    let px = resolve(&out, &weight);
+    write_png(output, out_w, CELL, &px);
+    println!("{output}: {frames} frames, {out_w}x{CELL}, scale {scale:.3}");
+}
+
+/// Normalizes one keyed building image (see "Building mode" above).
+fn import_building(keyed: &[[f32; 4]], w: usize, h: usize, size: usize, output: &str) {
+    const PPU: usize = 128;
+    let b = bbox(keyed, w, h, 0, w);
+    let (bw, bh) = ((b.2 - b.0 + 1) as f32, (b.3 - b.1 + 1) as f32);
+    let out_w = size * PPU;
+    let scale = out_w as f32 / bw;
+    if scale > 1.0 {
+        eprintln!("warning: input is smaller than the target, it will be upscaled ({scale:.2}x)");
+    }
+    // Flat buildings (farm) may be lower than their footprint: pad the top.
+    let mut out_h = ((bh * scale).ceil() as usize).max(out_w);
+    out_h += out_h % 2;
+    let mut out = vec![[0.0f32; 4]; out_w * out_h];
+    let mut weight = vec![0.0f32; out_w * out_h];
+    let bottom = (b.3 + 1) as f32;
+    for y in b.1..=b.3 {
+        for x in b.0..=b.2 {
+            let p = keyed[y * w + x];
+            if p[3] <= 0.0 {
+                continue;
+            }
+            let ox = (x as f32 + 0.5 - b.0 as f32) * scale;
+            let oy = out_h as f32 + (y as f32 + 0.5 - bottom) * scale;
+            if ox < 0.0 || oy < 0.0 || ox >= out_w as f32 || oy >= out_h as f32 {
+                continue;
+            }
+            let o = oy as usize * out_w + ox as usize;
+            for c in 0..3 {
+                out[o][c] += p[c] * p[3];
+            }
+            out[o][3] += p[3];
+            weight[o] += 1.0;
+        }
+    }
+    let px = resolve(&out, &weight);
+    write_png(output, out_w, out_h, &px);
+    let overhang = out_h as f32 / PPU as f32 - size as f32;
+    println!("{output}: building {size}x{size} tiles, {out_w}x{out_h}, overhang {overhang:.2}, scale {scale:.3}");
+}
+
+/// Turns accumulated premultiplied colour and per-pixel sample counts into
+/// straight-alpha RGBA8.
+fn resolve(out: &[[f32; 4]], weight: &[f32]) -> Vec<[u8; 4]> {
+    let mut px = vec![[0u8; 4]; out.len()];
     for (o, dst) in px.iter_mut().enumerate() {
         let n = weight[o];
         if n > 0.0 && out[o][3] > 0.0 {
@@ -163,8 +232,7 @@ fn import_strip(keyed: &[[f32; 4]], w: usize, h: usize, frames: usize, height: f
             *dst = [c(0), c(1), c(2), (a.clamp(0.0, 1.0) * 255.0).round() as u8];
         }
     }
-    write_png(output, out_w, CELL, &px);
-    println!("{output}: {frames} frames, {out_w}x{CELL}, scale {scale:.3}");
+    px
 }
 
 /// Writes top-down RGBA pixels as a PNG (`export_png` writes rows bottom-up,

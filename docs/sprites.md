@@ -163,14 +163,35 @@ other views from that front sheet.
 
 ## Buildings
 
-Not wired into the game yet: buildings still use the painters. Their sketches
-are ready so art can be generated ahead of time. A building has one view
-only (no facing, no animation), anchored on the footprint's top-left with the
-roof overhanging above it, so a raw building image is one figure on magenta,
-team colour in royal blue on banners and flags only. The Mill's rotating
-sails are drawn separately by the client and must not be in its image. Raw
-files go in `assets/raw/building_<kind>.png`; the import and loader for them
-come with the first building.
+One image per building, no views and no animation. The Gemini command is
+`building <name>` (see [`gemini-skill.md`](gemini-skill.md)); attach the
+building's sketch from `assets/sketches/building_<kind>.png`. The raw image is
+one building on magenta, the team colour in royal blue on flags and banners
+only. The Mill's rotating sails are drawn separately by the client
+(`MILL_HUB` in `art.rs` is where the hub sits) and must not be in its image.
+
+Import with the footprint size in tiles from `crates/sim/src/data.rs` (town
+hall, barracks, stable and siege workshop 3; house, lumber camp, mill, mining
+camp, smithy, farm and watch tower 2; wall 1):
+
+```sh
+cargo run --release -p realms-client --example import_sheet -- \
+    assets/raw/building_house.png assets/units/building_house.png --building 2
+```
+
+The importer keys out the magenta, crops to the building and scales it so its
+width is the footprint (128 px per tile); the bottom of the image is the
+bottom of the footprint and whatever rises above it is the overhang, which
+the client derives from the image height. Then add a line to `BUILDING_SHEETS`
+in `client/src/sheets.rs`:
+
+```rust
+(BuildingKind::House, include_bytes!("../../../assets/units/building_house.png")),
+```
+
+Kinds without an image keep using their painter in `art.rs`. The client
+recolours the blue per player like for units. The Mill needs its `MILL_HUB`
+checked against the new art.
 
 Tips:
 
