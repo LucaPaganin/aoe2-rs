@@ -1,0 +1,12 @@
+name: probe-p1
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, closed]
+
+jobs:
+  j:
+    runs-on: ubuntu-latest
+
+    steps:
+      - id: d
+        run: echo ok
