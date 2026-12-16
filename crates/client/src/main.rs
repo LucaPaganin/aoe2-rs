@@ -9,6 +9,7 @@ mod fx;
 mod perf;
 mod platform;
 mod render;
+mod scene;
 mod sheets;
 mod sound;
 
@@ -152,6 +153,11 @@ pub struct Game {
     pub reveal_all: bool,
     /// Frame profiler (`--perf`).
     pub perf: perf::Perf,
+    /// Facings held fixed by a showcase scene (see `scene`); empty in a game.
+    pub pins: Vec<(EntityId, u8)>,
+    /// The browser reports no mouse position until the mouse first moves, so
+    /// it reads (0, 0): edge scrolling must wait for a real position.
+    mouse_live: bool,
     acc: f32,
     last_middle: Option<Vec2>,
 }
@@ -202,6 +208,8 @@ impl Game {
             fog,
             reveal_all: spectate,
             perf: perf::Perf::default(),
+            pins: Vec::new(),
+            mouse_live: false,
             acc: 0.0,
             last_middle: None,
         }
@@ -849,17 +857,23 @@ impl Game {
     fn update_camera(&mut self, dt: f32) {
         let speed = 900.0 * dt;
         let (mx, my) = mouse_position();
+        self.mouse_live |= (mx, my) != (0.0, 0.0);
+        let edge = self.mouse_live;
         let mut d = vec2(0.0, 0.0);
-        if is_key_down(KeyCode::Left) || (0.0..=3.0).contains(&mx) {
+        if is_key_down(KeyCode::Left) || (edge && (0.0..=3.0).contains(&mx)) {
             d.x -= speed;
         }
-        if is_key_down(KeyCode::Right) || (mx >= screen_width() - 3.0 && mx <= screen_width()) {
+        if is_key_down(KeyCode::Right)
+            || (edge && mx >= screen_width() - 3.0 && mx <= screen_width())
+        {
             d.x += speed;
         }
-        if is_key_down(KeyCode::Up) || (0.0..=3.0).contains(&my) {
+        if is_key_down(KeyCode::Up) || (edge && (0.0..=3.0).contains(&my)) {
             d.y -= speed;
         }
-        if is_key_down(KeyCode::Down) || (my >= screen_height() - 3.0 && my <= screen_height()) {
+        if is_key_down(KeyCode::Down)
+            || (edge && my >= screen_height() - 3.0 && my <= screen_height())
+        {
             d.y += speed;
         }
         self.cam.offset += d;
@@ -1097,7 +1111,7 @@ fn window_conf() -> Conf {
 
 #[macroquad::main(window_conf)]
 async fn main() {
-    // Usage: ferrum-realms [seed] [--ai easy|normal|hard] [--spectate] [--fog] [--nofog] [--speed N] [--zoom Z] [--look X Y] [--perf] [--stress N]
+    // Usage: ferrum-realms [seed] [--ai easy|normal|hard] [--spectate] [--fog] [--nofog] [--speed N] [--zoom Z] [--look X Y] [--perf] [--stress N] [--scene gallery]
     // In the browser the options come from the page URL (see `platform`).
     let args = platform::args();
     let seed = args
@@ -1175,6 +1189,14 @@ async fn main() {
         let mut g = Game::from_world(world, rp.seed, 0, false);
         g.reveal_all = true;
         g.replay = Some((rp, 0));
+        g
+    } else if value("--scene").as_deref() == Some("gallery") {
+        // Showcase for the automatic playtester: every unit, building and node.
+        let (world, pins) = scene::gallery();
+        let mut g = Game::from_world(world, seed, 0, false);
+        g.reveal_all = true;
+        g.pins = pins;
+        g.cam.center_on(WPos::new(13.0, 8.0));
         g
     } else {
         Game::new(seed, spectate)
