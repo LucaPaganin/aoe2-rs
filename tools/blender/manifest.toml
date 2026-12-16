@@ -44,7 +44,7 @@ sha256 = "9ff42b7e2445eaf259e4734c08172637db92e4b59a6145909ac56d946152c39b"
 license = "CC0-1.0"
 author = "Quaternius"
 page = "https://opengameart.org/content/lowpoly-animated-farm-animal-pack"
-root = "."
+root = "Farm Animals by @Quaternius"
 
 [source.village]
 name = "Quaternius, Medieval Village Pack (Dec 2020)"
@@ -62,7 +62,7 @@ sha256 = "a54ab75eba5eb7ff4a95736bf6d16016684370eebd986e3ef64f281d66290891"
 license = "CC0-1.0"
 author = "Quaternius"
 page = "https://opengameart.org/content/lowpoly-medieval-buildings"
-root = "."
+root = "Modular Medieval Pack by @Quaternius"
 
 [source.crops]
 name = "Quaternius, Crops Pack"
@@ -139,3 +139,33 @@ exclude_from_fit = ["spear"]
 weapons = [
   { source = "weapons", model = "FBX/Spear.fbx", bone = "Weapon.R", length = 4.3, grip = 0.3, loc = [0, 0, 0], rot = [0, -90, 0] },
 ]
+
+[unit.rider]
+kind = "Rider"
+recipe = "rider"
+source = "rpg"                # the rider
+model = "FBX/Warrior.fbx"
+textures = "Textures"
+team_key = { Warrior_Texture = [0.94, 0.045, 0.5] }
+texture_gain = 1.5
+horse_source = "farm"
+horse_model = "FBX/Horse.fbx"
+cell = 224
+figure_px = 150
+height = 1.9
+rider_scale = 2.0
+seat_height = 0.72
+cloth_size = [1.5, 2.4]
+walk = "Run"                  # the horse's gallop
+idle = "Idle"                 # the rider's pose before seating
+attack = "Run"
+death = "Death"
+hide = ["sword"]
+exclude_from_fit = ["spear"]
+
+[unit.ram]
+kind = "Ram"
+recipe = "ram"                # built from primitives in recipes.py, no source pack
+cell = 224
+figure_px = 125
+height = 3.5

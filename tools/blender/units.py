@@ -13,6 +13,7 @@ from PIL import Image
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import keytex  # noqa: E402
 import pack  # noqa: E402
+import recipes  # noqa: E402
 import scene as SC  # noqa: E402
 import soldier as S  # noqa: E402
 
@@ -48,8 +49,21 @@ def key_textures(spec, srcdir, work):
 def build_scene(m, spec, srcdir_of, cache, samples):
     """Imports and dresses the character; returns (root, rig, meshes, ctx)."""
     SC.reset()
+    if spec.get("recipe") == "ram":
+        meshes, pose = recipes.build_ram(spec)
+        root = SC.make_root([o for o in bpy.data.objects if o.parent is None])
+        SC.fit(root, meshes, spec["height"], spec.get("exclude_from_fit", []))
+        return root, None, meshes, pose
     srcdir = srcdir_of(m, spec["source"])
     work = key_textures(spec, srcdir, os.path.join(cache, "work", spec["kind"].lower(), "tex"))
+    if spec.get("recipe") == "rider":
+        rig, meshes = recipes.build_rider(m, spec, srcdir_of, work)
+        root = SC.make_root([o for o in bpy.data.objects if o.parent is None and o.type in ("ARMATURE",)])
+        rig.animation_data_create()
+        rig.animation_data.action = SC.action(spec["walk"])
+        SC.set_frame(1)
+        SC.fit(root, meshes, spec["height"], spec.get("exclude_from_fit", []))
+        return root, rig, meshes, None
     rig, meshes = SC.import_fbx(os.path.join(srcdir, spec["model"]), work)
     if "team_material" in spec:
         SC.set_material_color(spec["team_material"], S.TEAM)
@@ -66,7 +80,7 @@ def build_scene(m, spec, srcdir_of, cache, samples):
     rig.animation_data.action = SC.action(spec["idle"])
     SC.set_frame(1)
     SC.fit(root, meshes, spec["height"], spec.get("exclude_from_fit", []))
-    return root, rig, meshes
+    return root, rig, meshes, None
 
 
 def to_strip(render_dir, anim, view, n, cell, dst):
@@ -86,12 +100,24 @@ def render_unit(m, name, srcdir_of, cache, samples, out, report, anims):
     r = m["render"]
     cell = spec.get("cell", r["cell"])
     figure = spec.get("figure_px", r["figure_px"])
-    root, rig, meshes = build_scene(m, spec, srcdir_of, cache, samples)
+    root, rig, meshes, pose = build_scene(m, spec, srcdir_of, cache, samples)
     SC.setup_render(cell, figure, spec["height"], samples, spec.get("exposure", r["exposure"]))
     tmp = os.path.join(cache, "work", name, "frames")
     shutil.rmtree(tmp, ignore_errors=True)
+    if pose is not None:  # recipe with its own animation (the ram)
+        SC.render(root, rig, None, [0, 1, 2, 3], tmp, "walk", VIEWS, pose=pose)
+        os.makedirs(out, exist_ok=True)
+        for v in VIEWS:
+            to_strip(tmp, "walk", v, 4, cell, os.path.join(out, f"{name}_{v}.png"))
+        if report:
+            os.makedirs(report, exist_ok=True)
+            pack.contact(out, name, list(VIEWS), cell, os.path.join(report, f"{name}.png"))
+        return
     walk = SC.action(spec["walk"])
-    frames = SC.walk_phases(rig, walk, spec["foot_bones"])
+    if "foot_bones" in spec:
+        frames = SC.walk_phases(rig, walk, spec["foot_bones"])
+    else:  # four-legged or other gaits: four evenly spaced frames
+        frames = SC.sample(walk, 4, True)
     print("  walk frames", [round(f, 1) for f in frames])
     SC.render(root, rig, walk, frames, tmp, "walk", VIEWS)
     os.makedirs(out, exist_ok=True)

@@ -78,7 +78,7 @@ def check(m):
             print(f"source {sid}: licence {s.get('license')!r} is not CC0-1.0")
             bad += 1
     for name, u in m.get("unit", {}).items():
-        if u["source"] not in m["source"]:
+        if "source" in u and u["source"] not in m["source"]:
             print(f"unit {name}: unknown source {u['source']}")
             bad += 1
     print("manifest ok" if not bad else f"{bad} problem(s)")

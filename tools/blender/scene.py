@@ -205,7 +205,7 @@ def setup_render(cell, figure_px, height_m, samples, exposure):
     return ortho
 
 
-def render(root, rig, act, frames, out, anim, dirs=None, yaw0=0.0):
+def render(root, rig, act, frames, out, anim, dirs=None, yaw0=0.0, pose=None):
     """Renders `frames` of `act` for every direction to `out/<anim>_<dir>_<NN>.png`."""
     os.makedirs(out, exist_ok=True)
     sc = bpy.context.scene
@@ -215,6 +215,8 @@ def render(root, rig, act, frames, out, anim, dirs=None, yaw0=0.0):
     for dname, yaw in (dirs or DIRS).items():
         root.rotation_euler = Euler((0, 0, math.radians(yaw + yaw0)))
         for i, f in enumerate(frames):
+            if pose is not None:
+                pose(i)
             if act is not None:
                 set_frame(f)
             else:
