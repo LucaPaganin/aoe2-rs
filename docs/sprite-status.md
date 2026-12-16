@@ -16,7 +16,7 @@ West views (SW, W, NW) are mirrors and are never generated.
 | Pikeman | ✅ | ✅ | ✅ | ✅ | ✅ | |
 | Archer  | ✅ | ✅ | ✅ | ✅ | ✅ | SE and NE regenerated with the Gemini API (NE is now a three-quarter back view, distinct from N). |
 | Rider   | ✅ | ✅ | ✅ | ✅ | ✅ | 224 px cell, figure 150 px (`BIG_CELL` in `tools/gen_sprites.py`, `import_sheet --cell 224 --height 150`). |
-| Ram     | ✅ | ✅ | ✅ | ⬜ | ⬜ | 224 px cell, figure 125 px. NE and N to redo: the model drew the iron head towards the camera again (twice, even with a note asking for the rear view), so the client falls back to the nearest view. Wheels roll instead of steps. |
+| Ram     | ✅ | ✅ | ✅ | ✅ | ✅ | 224 px cell, figure 125 px. NE and N took three tries (the model keeps drawing the iron head towards the camera): N is a rear view and NE is a mirrored rear three-quarter view, each using frame 1 repeated four times in the raw strip because the generated frames did not match (the ram has no steps; wheels roll in the client). |
 
 Order of work for a unit: generate S from its sketch (`assets/sketches/`),
 then SE, E, NE, N from that S sheet.

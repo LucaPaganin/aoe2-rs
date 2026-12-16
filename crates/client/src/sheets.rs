@@ -186,6 +186,16 @@ pub const SHEETS: &[(UnitKind, View, &[u8])] = &[
         View::E,
         include_bytes!("../../../assets/units/ram_e.png"),
     ),
+    (
+        UnitKind::Ram,
+        View::NE,
+        include_bytes!("../../../assets/units/ram_ne.png"),
+    ),
+    (
+        UnitKind::Ram,
+        View::N,
+        include_bytes!("../../../assets/units/ram_n.png"),
+    ),
 ];
 
 /// Every building image that exists (one per kind, no views, imported with
