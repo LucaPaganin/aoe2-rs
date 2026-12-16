@@ -1,0 +1,37 @@
+# KayKit prototype (docs/sprite-style.md). Every source must be CC0-1.0.
+# Pages are the author's itch.io pages; zips are cached, never committed.
+
+[source.adventurers]
+name = "KayKit - Character Pack: Adventurers 2.0 (free)"
+page = "https://kaylousberg.itch.io/kaykit-adventurers"
+license = "CC0-1.0"
+author = "Kay Lousberg"
+
+[source.hexagon]
+name = "KayKit - Medieval Hexagon Pack 1.0 (free)"
+page = "https://kaylousberg.itch.io/kaykit-medieval-hexagon"
+license = "CC0-1.0"
+author = "Kay Lousberg"
+
+[render]
+cell = 160   # px, 128 px per tile
+
+# Scale table. One unit = "a worker": a standing worker is `worker_px` tall in
+# the 160 px cell (0.81 tile). Heights below are real 3D heights in workers.
+[scale]
+worker_px = 104
+worker_height_m = 1.8
+tile_in_workers = 1.23   # 128 / 104
+
+[worker]
+model = "Rogue"
+clip = "Idle_A"
+team_meshes = ["cape", "body"]
+tool = { model = "axe_1handed.gltf", bone = "handslot.r", rot = [-80, 0, 0] }
+
+# height_workers: real height of the building in workers (walls + roof).
+[building.barracks]
+variant = "blue"
+size = 3
+height_workers = 1.7
+elev = 32
