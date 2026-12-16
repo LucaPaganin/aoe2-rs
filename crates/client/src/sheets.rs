@@ -201,7 +201,52 @@ pub const SHEETS: &[(UnitKind, View, &[u8])] = &[
 /// Every building image that exists (one per kind, no views, imported with
 /// `import_sheet --building SIZE`). The painter in `art.rs` is used for the
 /// kinds not listed. Add a line when one is imported.
-pub const BUILDING_SHEETS: &[(BuildingKind, &[u8])] = &[];
+pub const BUILDING_SHEETS: &[(BuildingKind, &[u8])] = &[
+    (
+        BuildingKind::TownHall,
+        include_bytes!("../../../assets/units/building_townhall.png"),
+    ),
+    (
+        BuildingKind::House,
+        include_bytes!("../../../assets/units/building_house.png"),
+    ),
+    (
+        BuildingKind::Barracks,
+        include_bytes!("../../../assets/units/building_barracks.png"),
+    ),
+    (
+        BuildingKind::LumberCamp,
+        include_bytes!("../../../assets/units/building_lumbercamp.png"),
+    ),
+    (
+        BuildingKind::Mill,
+        include_bytes!("../../../assets/units/building_mill.png"),
+    ),
+    (
+        BuildingKind::MiningCamp,
+        include_bytes!("../../../assets/units/building_miningcamp.png"),
+    ),
+    (
+        BuildingKind::Smithy,
+        include_bytes!("../../../assets/units/building_smithy.png"),
+    ),
+    (
+        BuildingKind::Stable,
+        include_bytes!("../../../assets/units/building_stable.png"),
+    ),
+    (
+        BuildingKind::SiegeWorkshop,
+        include_bytes!("../../../assets/units/building_siegeworkshop.png"),
+    ),
+    (
+        BuildingKind::Farm,
+        include_bytes!("../../../assets/units/building_farm.png"),
+    ),
+    (
+        BuildingKind::Tower,
+        include_bytes!("../../../assets/units/building_watchtower.png"),
+    ),
+];
 
 /// Decodes a PNG and recolours its team blue for one player.
 fn decode(png: &[u8], player: u8) -> (usize, usize, Vec<C>) {

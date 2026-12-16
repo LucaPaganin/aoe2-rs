@@ -30,18 +30,18 @@ with `import_sheet --building SIZE`, see `sprites.md`.
 
 | Building       | Image | Notes |
 |----------------|-------|-------|
-| Town Hall      | ⬜ | |
-| House          | ⬜ | |
-| Barracks       | ⬜ | |
-| Lumber Camp    | ⬜ | |
-| Mill           | ⬜ | Without the sails: the client draws them rotating. |
-| Mining Camp    | ⬜ | |
-| Smithy         | ⬜ | |
-| Stable         | ⬜ | |
-| Siege Workshop | ⬜ | |
-| Farm           | ⬜ | |
-| Watch Tower    | ⬜ | |
-| Wall           | ⬜ | |
+| Town Hall      | ✅ | |
+| House          | ✅ | |
+| Barracks       | ✅ | |
+| Lumber Camp    | ✅ | |
+| Mill           | ✅ | Without the sails: the client draws them rotating. |
+| Mining Camp    | ✅ | |
+| Smithy         | ✅ | |
+| Stable         | ✅ | |
+| Siege Workshop | ✅ | |
+| Farm           | ✅ | |
+| Watch Tower    | ✅ | |
+| Wall           | ⬜ | Keeps its painter: a wall is tiled and joins its neighbours, a single 1-tile image of a long wall came out as a 42 px speck. Needs pieces (straight, corner, end) rather than one image. |
 
 ## Later
 

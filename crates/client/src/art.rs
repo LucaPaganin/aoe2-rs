@@ -338,7 +338,7 @@ pub struct Art {
 }
 
 /// Where the windmill hub sits on the Mill sprite (tiles from top-left).
-pub const MILL_HUB: (f32, f32) = (1.0, 1.45);
+pub const MILL_HUB: (f32, f32) = (1.29, 0.77);
 
 impl Art {
     pub fn new(world: &World) -> Self {
