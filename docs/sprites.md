@@ -96,6 +96,12 @@ Per view:
   view). We see the back of the helmet, the back of the mail shirt and the
   belt; the shield is on his left arm, the sword in the right hand."
 
+Shape references for units that have no sheet yet (the painted sprites,
+upscaled on white): `cargo test -p realms-client --release dump_unit_sketches
+-- --ignored` writes them to `target/unit-sketches/`. Generate the front (`s`)
+sheet of a new unit from its sketch plus the soldier sheet as style reference,
+then the other views from that front sheet.
+
 Tips:
 
 - If the model changes the character, start a new chat with only the

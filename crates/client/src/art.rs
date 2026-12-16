@@ -1453,3 +1453,45 @@ fn paint_ram(pc: C, frame: u8) -> Canvas {
     }
     c
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Writes the painted units (player 0, all walk frames, 6x nearest
+    /// upscale on white) to `target/unit-sketches/` as shape references for
+    /// new sprite sheets. Run with
+    /// `cargo test -p realms-client --release dump_unit_sketches -- --ignored`.
+    #[test]
+    #[ignore]
+    fn dump_unit_sketches() {
+        const UP: usize = 6;
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/unit-sketches");
+        std::fs::create_dir_all(dir).unwrap();
+        for kind in UnitKind::ALL {
+            let frames: Vec<_> = (0..WALK_FRAMES)
+                .map(|f| paint_unit(kind, player_rgb(0), f).0.into_rgba8())
+                .collect();
+            let (fw, fh) = (frames[0].0, frames[0].1);
+            let pad = 8;
+            let (w, h) = ((fw + pad) * frames.len() * UP, (fh + pad) * UP);
+            let mut img = Image::gen_image_color(w as u16, h as u16, WHITE);
+            let data = img.get_image_data_mut();
+            for (i, (_, _, px)) in frames.iter().enumerate() {
+                for y in 0..fh * UP {
+                    for x in 0..fw * UP {
+                        let s = ((y / UP) * fw + x / UP) * 4;
+                        let a = px[s + 3] as f32 / 255.0;
+                        let c = |k: usize| (px[s + k] as f32 * a + 255.0 * (1.0 - a)) as u8;
+                        let ox = i * (fw + pad) * UP + pad * UP / 2 + x;
+                        let oy = pad * UP / 2 + y;
+                        // `export_png` writes rows bottom-up.
+                        data[(h - 1 - oy) * w + ox] = [c(0), c(1), c(2), 255];
+                    }
+                }
+            }
+            let name = kind.stats().name.to_lowercase();
+            img.export_png(&format!("{dir}/{name}.png"));
+        }
+    }
+}
