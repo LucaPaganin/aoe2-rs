@@ -36,11 +36,16 @@ crates/net/      realms-net: two-player lockstep over TCP (std only), desync has
 crates/client/   realms-client: macroquad window, camera, input, rendering, HUD
   src/art.rs       procedural sprites (CPU painter, supersampled) packed in one
                    atlas; terrain baked to a texture. All art is made in code.
+  src/sheets.rs    external unit sprite sheets (5 views, team recolour); spec
+                   and image-model prompts in docs/sprites.md, progress in
+                   docs/sprite-status.md (update it with every new sheet)
+  examples/import_sheet.rs   magenta-keyed raw art → assets/units/*.png
   src/render.rs    depth-sorted drawing, unit poses, HUD, minimap
   src/fx.rs        client-only effects: particles, corpses, rubble (derived by
                    watching the world; the sim knows nothing about them)
   src/platform.rs  desktop vs browser: launch options (CLI or URL query), saves
                    (files or localStorage)
+assets/          raw/ (original generated art) and units/ (imported sheets)
 web/             browser build: index.html, realms.js (JS side of platform.rs),
                  build.sh → web/dist; published by .github/workflows/pages.yml
 ```
@@ -79,7 +84,8 @@ web/             browser build: index.html, realms.js (JS side of platform.rs),
 - **The client must keep building for `wasm32-unknown-unknown`** (CI checks it).
   No `std::fs`, `std::env`, threads or sockets outside `platform.rs` and the
   desktop-only network paths; wall-clock time only via `miniquad::date`.
-- Art is generated in `art.rs`; new entity kinds need a painter there. Keep
+- Art is generated in `art.rs`; new entity kinds need a painter there (unit
+  sheets from `sheets.rs` override the painter where they exist). Keep
   everything in one atlas (single texture) so drawing stays batched. Sprites
   anchor on the entity (buildings: footprint top-left, with an overhang above).
 
