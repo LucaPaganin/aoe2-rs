@@ -130,6 +130,7 @@ model = "FBX/Monk.fbx"
 textures = "Textures"
 team_key = { Monk_Texture = [0.10, 0.17, 0.25] }
 height = 1.70
+cell = 192             # tools reach past a 160 px cell in some poses
 walk = "Walk"
 attack = "Attack"
 idle = "Idle"
@@ -164,7 +165,7 @@ frames = 8
 clip = "Sword_AttackFast"
 clip_from = { model = "FBX/Warrior.fbx" }
 frames = 8
-tool = { source = "weapons", model = "FBX/Scythe.fbx", bone = "Weapon.R", length = 1.9, grip = 0.2, rot = [0, -90, 0] }
+tool = { source = "weapons", model = "FBX/Scythe.fbx", bone = "Weapon.R", length = 1.5, grip = 0.2, rot = [0, -90, 0] }
 
 [unit.pikeman]
 kind = "Pikeman"
@@ -173,6 +174,7 @@ model = "FBX/Warrior.fbx"
 textures = "Textures"
 team_key = { Warrior_Texture = [0.94, 0.045, 0.5] }
 height = 1.75
+cell = 224             # the spear tip is cut by a 160 px cell
 walk = "Walk"
 attack = "Sword_Attack"
 idle = "Idle"

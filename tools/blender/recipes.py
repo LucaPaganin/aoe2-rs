@@ -137,18 +137,24 @@ def build_ram(spec):
     bpy.context.view_layer.update()
 
     tops = [o for o in parts + wheels if o.parent is None]
-    base = {o: o.location.z for o in tops}
+    # One pivot at ground level carries everything, so the whole ram can bob
+    # and rock as one body (seen from the front or back the wheels are edge-on
+    # and the body motion is the only thing that shows it is moving).
+    pivot = bpy.data.objects.new("ram_pivot", None)
+    bpy.context.scene.collection.objects.link(pivot)
+    for o in tops:
+        o.parent = pivot
+    bpy.context.view_layer.update()
 
     def pose(i):
         # Rolling for real: a cycle of 4 frames is 90 degrees of wheel turn
         # (two spoke pitches of the 8-spoke wheel), i.e. 0.7 m of travel, which
-        # is `cycle_len(Ram)` in the client (anim.rs). The whole ram also rocks
-        # up and down a little so the back and front views are not still.
+        # is `cycle_len(Ram)` in the client (anim.rs). The body bobs twice per
+        # cycle (every wheel step) and rocks left-right once, about 3 degrees.
         for w in wheels:
             w.rotation_euler = Euler((i * math.radians(22.5), 0, 0))
-        bob = (0.0, 0.045, 0.0, 0.045)[i % 4]
-        for o in tops:
-            o.location.z = base[o] + bob
+        pivot.location.z = (0.0, 0.10, 0.0, 0.10)[i % 4]
+        pivot.rotation_euler = Euler((0, math.radians((-3.0, 0.0, 3.0, 0.0)[i % 4]), 0))
         bpy.context.view_layer.update()
 
     return parts, pose
