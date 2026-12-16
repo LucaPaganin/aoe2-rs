@@ -186,6 +186,39 @@ later ages), **M** animations per unit (about 8 for a humanoid), **V** = 5 views
   studio with 3D artists. Wrong for a small team right now; revisit only if B
   fails its prototype and A is not enough.
 
+#### Measured: 3D soldier prototype (another thread, branch `claude/project-thread-dhafqt`)
+
+Numbers reported by the prototype thread (Blender headless through the `bpy`
+package, scripts in `tools/blender/`); not re-measured here.
+
+- Rig, a soldier built from primitives, walk (8 frames), attack (10), idle, in
+  **8 true directions** (no mirroring): 152 rendered frames in about 30 s
+  (16 samples) or 70 s (48 samples) on 4 CPUs, **no AI spend**.
+- A new humanoid is mostly an equipment function of about 30–50 lines on the
+  same rig; a new weapon may need its own attack clip (about 30 lines). The
+  rider and the ram need different rigs.
+- Atlas, 80 px cells at 64 px/tile, cropped: soldier with walk 8 + attack 10 +
+  idle 1 = 19 frames. 8 views = 152 frames, about 304 k px per player (about 14%
+  of a 2048² atlas with two team copies); 5 views plus mirroring = 95 frames,
+  about 190 k px per player (about 9%). Today's soldier is about 48 k px per
+  player (about 2.3%). So **4–6× heavier per unit**: with 6–8 units it needs
+  a 4096² atlas or pages, or a team-colour mask (one copy instead of two).
+- Style: clean low-poly, a little toy-like and flatter than the painted
+  sheets. For coherence the 11 buildings, trees and mines would have to be
+  redone the same way.
+- Fluidity: discrete frames like option A, no blending between animations (the
+  cutout rig can blend).
+
+What this changes: C is **not** more expensive in AI requests when models are
+built procedurally (my earlier estimate assumed generated meshes), it is
+reproducible and consistent across views, and it is cheap to extend to new
+humanoids. What it does not change: the style break, the atlas weight
+(solvable with the mask and pages of section 7) and the missing blending.
+The choice between B and C is now mostly about **look and effort of redoing
+the buildings**, so Luca should judge the rendered soldier next to the painted
+one before the decision. A hybrid is possible: render the soldier in 3D only
+as the source of *parts* or reference poses for the cutout rig.
+
 ### Side by side
 
 | | A: more AI frames | B: 2D cutout | C: 3D rendered |
@@ -233,7 +266,7 @@ verified** here; the counts below are what to multiply by the current price.
 | B tier 1, prototype: arm and weapon parts for the Soldier, views E and SE, plus one shared props sheet | about 9 | The prototype that decides the method. |
 | B tier 1, rest of the Soldier (S, NE, N) | about 9 | Only after gate G1. |
 | B tier 1, other humanoids, only where tier 0 is not enough | up to about 38 (15 unit-views × 2.5), likely much less | Decided per unit after looking at tier 0. |
-| C, 3D | about 10 reference images **plus** credits on an image-to-3D service, plus days of manual cleanup | Not cheaper; the cost moves to other tools and to time. |
+| C, 3D | **0** if the models are built from primitives in Blender (as the prototype did); about 10 reference images plus image-to-3D credits if meshes are generated | The cost moves to scripting time and to the style break; see the measured prototype below. |
 | World track (section 6) | **0** | Shadows, terrain, water, sway, props, ambient are all code. Optional: restyle trees, bushes and mines with one grid image per category, about 8 in total. |
 
 **Tier 0 in detail: a rig from art we already paid for.** Every humanoid
