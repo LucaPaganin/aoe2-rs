@@ -104,8 +104,11 @@ def build_ram(spec):
             parts.append(S.box("post", (0.14, 0.14, 1.25), (sx, y, 1.3), mw))
     rise = 0.55
     for sx, rz in ((-1, -1), (1, 1)):
-        roof = S.box("roof", (W * 0.62, L + 0.3, 0.1), (sx * W * 0.26, 0, 2.0 + rise * 0.2), mt, rot=(0, rz * math.radians(22), 0))
+        roof = S.box("roof", (W * 0.62, L + 0.3, 0.1), (sx * W * 0.26, 0, 2.0 + rise * 0.2), mw, rot=(0, rz * math.radians(22), 0))
         parts.append(roof)
+    for sx in (-1, 1):  # team cloth: a stripe down each slope and a hanging banner on each side
+        parts.append(S.box("stripe", (W * 0.2, L * 0.5, 0.12), (sx * W * 0.3, 0, 2.0 + rise * 0.2 - 0.02 + 0.0), mt, rot=(0, sx * math.radians(22), 0)))
+        parts.append(S.box("banner", (0.05, L * 0.55, 0.55), (sx * (W / 2 + 0.1), 0, 1.65), mt))
     parts.append(S.box("ridge", (0.14, L + 0.35, 0.14), (0, 0, 2.18), mdw))
     # the log on two ropes, iron head and bands
     log = S.cyl("log", 0.26, L + 0.9, (0, -0.1, 1.15), mw, rot=(math.pi / 2, 0, 0), verts=10)

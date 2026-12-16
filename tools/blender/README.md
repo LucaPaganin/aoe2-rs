@@ -1,28 +1,30 @@
-# Blender sprite prototype (exploratory, not wired into the game)
+# 3D sprite pipeline (headless Blender)
 
-Headless Blender through the `bpy` PyPI wheel (Python 3.13, ~370 MB, no GUI).
+Renders ready-made CC0 3D models into the game's sprites. Contract, formats and
+acceptance criteria: [`docs/sprite-pipeline.md`](../../docs/sprite-pipeline.md).
 
 ```sh
-python3 -m venv /tmp/bl && /tmp/bl/bin/pip install bpy pillow
-/tmp/bl/bin/python tools/blender/soldier.py /tmp/render --samples 48   # ~1 min, 152 frames
-/tmp/bl/bin/python -I tools/blender/pack.py /tmp/render /tmp/sheets \
-    --compare assets/units/soldier_se.png
+python3 -m venv ~/.cache/ferrum-venv && ~/.cache/ferrum-venv/bin/pip install bpy pillow numpy
+PY=~/.cache/ferrum-venv/bin/python
+$PY tools/blender/build.py fetch                       # download and verify the packs (sha256)
+$PY tools/blender/build.py check                       # licences are CC0, keys present
+$PY tools/blender/build.py render soldier house        # some assets (draft quality is quick)
+$PY tools/blender/build.py render all --quality final --out assets/units   # ~5 minutes, 4 cores
 ```
 
-`soldier.py` builds the soldier from primitives (armature + rigid parts),
-poses it analytically (`pose()`: walk 8 frames, attack 10, idle 1) and renders
-8 directions with an orthographic camera (25 degrees elevation, sun from the
-top-left, 160 px cells, figure 104 px tall, feet on row 148, team blue
-#3070D8). `pack.py` adds the outline, downsamples 2x and writes one strip per
-animation and direction plus contact sheets. Output stays out of the repo.
+Packs are cached in `$FERRUM_SPRITE_CACHE` (default `~/.cache/ferrum-sprites`)
+and never committed.
 
-## Ready-made CC0 models (Quaternius packs, from OpenGameArt)
+| File | Role |
+|---|---|
+| `manifest.toml` | sources (url, sha256, licence), units, buildings, render settings |
+| `build.py` | CLI: fetch, check, render |
+| `units.py` | animated characters (walk strips, 5 views x 4 frames) |
+| `recipes.py` | rider on a horse, procedural ram |
+| `buildings.py` | buildings: assembly, cabinet projection, team flag, mill hub |
+| `scene.py` | shared Blender helpers: FBX import, bones, walk phase picking, render |
+| `keytex.py` | re-keys a cloth colour of a texture to the team blue |
+| `soldier.py` | shared camera and light (and the first primitives prototype) |
+| `pack.py` | outline, contact sheets |
 
-`render_pack.py` renders an animated FBX character with the same camera, light
-and cell layout (8 directions, actions picked by name), `keytex.py` keys the
-pack's red cloth to the team blue, and `render_static.py` renders buildings.
-All three feed `pack.py`. Packs tried (all CC0): "RPG Characters" (Warrior:
-walk, run, sword attack, idle, death, hit), "Ultimate Animated Character Pack"
-(Knight, Soldier, Worker...: walk, idle, punch, pick-up, defeat) and "Medieval
-Village Pack" (house, inn, sawmill, blacksmith, stable, mill, bell tower...).
-Downloaded files stay out of the repo.
+Never name a script `inspect.py` (it shadows the standard library inside bpy).

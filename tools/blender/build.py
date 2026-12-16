@@ -91,13 +91,20 @@ def check(m):
 def render(m, names, quality, out, report, anims):
     import bpy  # noqa: F401  (fail early with a clear message if missing)
 
+    import buildings
     import units
 
     samples = QUALITY[quality]
-    todo = list(m.get("unit", {})) if names == ["all"] else names
+    allnames = list(m.get("unit", {})) + list(m.get("building", {}))
+    todo = allnames if names == ["all"] else names
     for name in todo:
         print("== render", name)
-        units.render_unit(m, name, src_dir, CACHE, samples, out, report, anims)
+        if name in m.get("unit", {}):
+            units.render_unit(m, name, src_dir, CACHE, samples, out, report, anims)
+        elif name in m.get("building", {}):
+            buildings.render_building(m, name, src_dir, CACHE, samples, out, report)
+        else:
+            sys.exit(f"unknown asset {name}")
 
 
 def main():

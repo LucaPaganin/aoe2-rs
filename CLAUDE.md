@@ -48,7 +48,10 @@ crates/client/   realms-client: macroquad window, camera, input, rendering, HUD
                    building image with --building SIZE)
   src/anim.rs      unit animation state: tick interpolation, gait phase from
                    distance walked, turn smoothing, bob/sway/squash pose
-tools/gen_sprites.py   batch-generates missing sheets with the Gemini API
+tools/blender/   3D sprite pipeline (headless Blender, CC0 packs): `build.py fetch|check|render`,
+                 manifest.toml is the single source; docs/sprite-pipeline.md. Rebuild
+                 with `python tools/blender/build.py render all --quality final --out assets/units`
+tools/gen_sprites.py   (legacy, Gemini) batch-generates missing sheets with the Gemini API
                  (docs/sprites.md, "Making several sheets at once");
                  .github/workflows/gen-sprites.yml runs it from GitHub
   src/render.rs    depth-sorted drawing, unit poses, HUD, minimap
@@ -56,7 +59,7 @@ tools/gen_sprites.py   batch-generates missing sheets with the Gemini API
                    watching the world; the sim knows nothing about them)
   src/platform.rs  desktop vs browser: launch options (CLI or URL query), saves
                    (files or localStorage)
-assets/          raw/ (original generated art), units/ (imported sheets),
+assets/          units/ (sheets and building images, made by tools/blender),
                  sketches/ (painted art exported as references, dump_sketches)
 web/             browser build: index.html, realms.js (JS side of platform.rs),
                  build.sh → web/dist; published by .github/workflows/pages.yml

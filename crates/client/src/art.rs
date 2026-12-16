@@ -409,7 +409,7 @@ pub struct Art {
 }
 
 /// Where the windmill hub sits on the Mill sprite (tiles from top-left).
-pub const MILL_HUB: (f32, f32) = (1.29, 0.77);
+pub const MILL_HUB: (f32, f32) = (1.00, 2.18);
 
 /// Everything `Art` keeps from packing the atlas.
 struct Packed {

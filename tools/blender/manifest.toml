@@ -10,6 +10,12 @@ cell = 160            # px, 128 px per tile
 figure_px = 104       # standing figure height in the cell
 exposure = 0.4        # scene exposure; dark textures are lifted per unit with texture_gain
 
+[render.material_override]
+RoofTiles = [0.62, 0.30, 0.16]       # terracotta instead of teal
+Stone = [0.36, 0.35, 0.34]
+Stone_Dark = [0.45, 0.44, 0.42]
+Stone_Light = [0.56, 0.55, 0.52]
+
 [source.rpg]
 name = "Quaternius, RPG Characters (Nov 2020)"
 url = "https://opengameart.org/sites/default/files/rpg_characters_-_nov_2020.zip"
@@ -71,7 +77,7 @@ sha256 = "48de7f1e092750a3832501e79d1463abeec8218c76090fc4b81fa8dfccacdb52"
 license = "CC0-1.0"
 author = "Quaternius"
 page = "https://opengameart.org/content/lowpoly-crops-pack"
-root = "."
+root = "Nature Crops Pack - Jan 2020"
 
 # ---------------------------------------------------------------- units
 
@@ -169,3 +175,82 @@ recipe = "ram"                # built from primitives in recipes.py, no source p
 cell = 224
 figure_px = 125
 height = 3.5
+
+# -------------------------------------------------------------- buildings
+# size in tiles; parts are placed in model units (the pieces' own scale).
+
+[building.house]
+size = 2
+flag = 0.8
+parts = [{ source = "village", model = "Buildings/FBX/House_1.fbx" }]
+
+[building.lumbercamp]
+size = 2
+flag = 0.8
+parts = [{ source = "village", model = "Buildings/FBX/Sawmill.fbx" }]
+
+[building.smithy]
+size = 2
+flag = 0.8
+parts = [{ source = "village", model = "Buildings/FBX/Blacksmith.fbx" }]
+
+[building.stable]
+size = 3
+flag = 0.8
+parts = [{ source = "village", model = "Buildings/FBX/Stable.fbx" }]
+
+[building.watchtower]
+size = 2
+flag = 0.8
+parts = [{ source = "village", model = "Buildings/FBX/Bell_Tower.fbx" }]
+
+[building.townhall]
+size = 3
+flag = 1.0
+parts = [{ source = "village", model = "Buildings/FBX/Inn.fbx" }]
+
+[building.mill]
+size = 2
+flag = 0.8
+# the client draws turning sails at the hub (art.rs MILL_HUB): hide the pack's blades
+parts = [{ source = "village", model = "Buildings/FBX/Mill.fbx", hide = ["Blades"], hub_mesh = "Blades" }]
+
+[building.barracks]
+size = 3
+flag = 0.9
+parts = [
+  { source = "village", model = "Buildings/FBX/House_2.fbx", rot = [0, 0, -90] },
+]
+
+[building.siegeworkshop]
+size = 3
+flag = 0.9
+ground = { size = [3.0, 3.0], color = [0.36, 0.28, 0.2] }
+parts = [
+  { source = "village", model = "Props/FBX/Gazebo.fbx", scale = 1.0, loc = [-0.5, 0.4, 0.05] },
+  { source = "village", model = "Props/FBX/Cart.fbx", loc = [0.9, -0.7, 0.05], rot = [0, 0, 30] },
+  { source = "village", model = "Props/FBX/Crate.fbx", loc = [-1.1, -0.9, 0.05] },
+  { source = "village", model = "Props/FBX/Barrel.fbx", loc = [0.2, -1.1, 0.05] },
+  { source = "village", model = "Props/FBX/Crate.fbx", loc = [-0.8, -1.15, 0.05], rot = [0, 0, 25] },
+  { source = "village", model = "Props/FBX/Hay.fbx", loc = [1.2, 0.9, 0.05] },
+  { source = "village", model = "Props/FBX/Sawmill_saw.fbx", loc = [-1.15, 0.0, 0.05], rot = [0, 0, 90] },
+]
+
+[building.miningcamp]
+size = 2
+flag = 0.7
+ground = { size = [2.0, 2.0], color = [0.36, 0.28, 0.2] }
+parts = [
+  { source = "village", model = "Props/FBX/Rock_1.fbx", scale = 1.1, loc = [-0.4, 0.3, 0.03] },
+  { source = "village", model = "Props/FBX/Rock_2.fbx", scale = 0.9, loc = [0.5, 0.45, 0.03], rot = [0, 0, 60] },
+  { source = "village", model = "Props/FBX/Rock_3.fbx", scale = 0.7, loc = [0.0, -0.1, 0.03] },
+  { source = "village", model = "Props/FBX/Cart.fbx", scale = 0.8, loc = [0.35, -0.55, 0.03], rot = [0, 0, -25] },
+  { source = "village", model = "Props/FBX/Crate.fbx", loc = [-0.55, -0.55, 0.03] },
+]
+
+[building.farm]
+size = 2
+ground = { size = [2.4, 2.4], color = [0.33, 0.22, 0.12] }
+parts = [
+  { source = "crops", model = "FBX/Wheat_4.fbx", scale = 0.38, grid = [11, 11, 0.21, 0.21], loc = [0, 0, 0.05] },
+]

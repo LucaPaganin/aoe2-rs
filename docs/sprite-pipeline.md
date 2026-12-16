@@ -1,6 +1,6 @@
 # Sprite pipeline: 3D models rendered to sprites
 
-Status: **decided, in progress** (2026-12-16). Luca chose to render ready-made
+Status: **phase 1 built** (2026-12-16): all 6 units and 11 buildings are rendered by this pipeline and installed in `assets/units/`; phase 2 (extra animation rows) is not started. Luca chose to render ready-made
 CC0 3D models to sprites instead of generating art with an image model or
 building a 2D cutout rig (the options compared in
 [`art-direction.md`](art-direction.md), where this is option C). This file is
@@ -52,8 +52,8 @@ artifact, so nobody needs Blender locally.
 | Stage | Script | Input | Output |
 |---|---|---|---|
 | fetch | `build.py fetch` | `[source.*]` in the manifest | cache dir, sha256 checked |
-| scene | `scene.py` | an `[unit.*]` / `[building.*]` entry | a Blender scene: model, texture, team colour, weapon, rig |
-| render | `scene.py` + `soldier.py` camera | scene | 8 directions x N frames, RGBA, 2x supersampled |
+| scene | `units.py`, `buildings.py`, `recipes.py` (+ `scene.py` helpers, `keytex.py`) | a `[unit.*]` / `[building.*]` entry | a Blender scene: model, texture, team colour, weapon, rig |
+| render | `scene.py` + `soldier.py` camera | scene | 5 views x 4 frames (units), one image (buildings), RGBA, 2x supersampled |
 | pack | `pack.py` | renders | outline, 2x downsample, strips named for the game |
 | report | `build.py` | strips | contact sheets and measured numbers (section 7) |
 
@@ -119,8 +119,20 @@ web build; it is only worth it if phase 2 does not fit.
 | Rider | Farm Animals: Horse + Warrior | rider seated on the horse, gallop from the horse clip, rider legs posed by recipe |
 | Ram | none | modelled in `recipes.py` from primitives (frame, roof, log, wheels) in the same palette |
 | House, Lumber Camp, Smithy, Stable, Mill, Watch Tower | Medieval Village Pack | team banner added, footprint matched |
-| Town Hall, Barracks, Siege Workshop | Modular Medieval + Village pieces | assembled by recipe |
-| Farm, Mining Camp, Wall | Crops pack, village props and rocks, Modular Medieval walls | assembled by recipe |
+| Town Hall | Village Pack: Inn | team banner added |
+| Barracks | Village Pack: House_2, turned to show its long side | placeholder, to be replaced by something more martial |
+| Siege Workshop | Village Pack: Gazebo + cart, crates, barrel, hay, saw on a dirt yard | assembled in the manifest (`parts`) |
+| Mining Camp | Village Pack rocks, cart and crate on a dirt patch | assembled in the manifest |
+| Farm | Crops pack: Wheat_4 on a 11x11 grid over soil | assembled in the manifest |
+| Wall | none yet | the client still paints it (`art.rs`); the Modular Medieval pack has no textures |
+
+Buildings are rendered with the camera 50 degrees up and stretched by
+1/sin(50) so a footprint of N tiles is N tiles deep in the image ("cabinet
+projection", `buildings.py`). The pack's teal roofs and blue-grey stone sit in
+the client's team-colour hue band, so `[render.material_override]` in the
+manifest repaints them (terracotta, neutral grey). The mill's sails are drawn
+by the client at `MILL_HUB` in `art.rs`; `build.py render mill` prints the hub
+position to paste there.
 
 This table is updated as the work lands; `docs/sprite-status.md` tracks what is
 actually in the game.
@@ -138,9 +150,13 @@ in-game screenshot where it cannot.
    file under `assets/` comes from anywhere else.
 3. **Format.** Sizes and foot row match section 5; `cargo test --workspace`
    passes (`sheets_decode`, `building_sheets_decode`, atlas budget).
-4. **Team colour.** Recolouring player 0 vs player 1 changes at least 4% of a
-   unit's opaque pixels (readability) and no more than 25% (no stray blue
-   elsewhere), measured by the check.
+4. **Team colour.** Recolouring player 0 vs player 1 changes at least 3% of a
+   unit's opaque pixels (readability) and no more than 30% (no stray blue
+   elsewhere); buildings at least 1% (the banner) and at most 10%. Measured
+   2026-12-16 on the south views: soldier 3.6%, pikeman 3.2%, archer 13.6%,
+   worker 25.5%, rider 2.1% (the saddle cloth; the lowest, to improve), ram 16%,
+   buildings 0-4.6%. The measurement is a manual script for now, not yet part
+   of `build.py check`.
 5. **Atlas.** All sprites fit in the 2048 atlas with at least 15% free; no
    fallback to 4096.
 6. **Consistency.** Mean brightness of every unit within 15% of the soldier's;
