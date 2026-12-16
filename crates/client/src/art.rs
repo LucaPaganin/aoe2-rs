@@ -10,7 +10,7 @@ use realms_sim::math::TilePos;
 use realms_sim::world::World;
 use realms_sim::UnitKind;
 
-use crate::sheets::{self, View};
+use crate::sheets::{self, View, WorkKind};
 
 /// Atlas pixels per tile.
 pub const PPU: f32 = 64.0;
@@ -395,16 +395,18 @@ impl Packer {
 pub struct Art {
     pub atlas: Texture2D,
     pub terrain: Texture2D,
-    pub trees: Vec<Sprite>,
-    pub berries: Vec<Sprite>,
-    pub gold: Vec<Sprite>,
-    pub stone: Vec<Sprite>,
+    /// World objects: per kind, stages (full first, most depleted last), each
+    /// a list of variants picked by entity id.
+    pub nodes: HashMap<NodeKind, Vec<Vec<Sprite>>>,
     pub buildings: HashMap<(BuildingKind, u8), Sprite>,
     pub units: HashMap<(UnitKind, u8, u8), Sprite>,
     /// Sheet-based units (`sheets.rs`): (kind, player, view, frame).
     pub sheet_units: HashMap<(UnitKind, u8, View, u8), Sprite>,
     /// Walk frames per (kind, view) sheet.
     pub sheet_frames: HashMap<(UnitKind, View), u8>,
+    /// Work strips (`sheets::WORK_SHEETS`): (kind, work, player, view, frame).
+    pub work_units: HashMap<(UnitKind, WorkKind, u8, View, u8), Sprite>,
+    pub work_frames: HashMap<(UnitKind, WorkKind, View), u8>,
     pub icons: HashMap<ResourceKind, Sprite>,
 }
 
@@ -413,31 +415,53 @@ pub const MILL_HUB: (f32, f32) = (1.00, 2.18);
 
 /// Everything `Art` keeps from packing the atlas.
 struct Packed {
-    trees: Vec<Sprite>,
-    berries: Vec<Sprite>,
-    gold: Vec<Sprite>,
-    stone: Vec<Sprite>,
+    nodes: HashMap<NodeKind, Vec<Vec<Sprite>>>,
     buildings: HashMap<(BuildingKind, u8), Sprite>,
     units: HashMap<(UnitKind, u8, u8), Sprite>,
     sheet_units: HashMap<(UnitKind, u8, View, u8), Sprite>,
     sheet_frames: HashMap<(UnitKind, View), u8>,
+    work_units: HashMap<(UnitKind, WorkKind, u8, View, u8), Sprite>,
+    work_frames: HashMap<(UnitKind, WorkKind, View), u8>,
     icons: HashMap<ResourceKind, Sprite>,
 }
 
 /// Paints and packs every sprite into `p` (CPU only, no GPU or world needed).
 fn pack_all(p: &mut Packer) -> Packed {
-    let trees = (0..6).map(|i| p.add(paint_tree(i), 0.7, 1.45)).collect();
-    let berries = (0..2).map(|i| p.add(paint_berries(i), 0.5, 0.6)).collect();
-    let gold = (0..3)
-        .map(|i| p.add(paint_mine(i, true), 0.6, 0.7))
-        .collect();
-    let stone = (0..3)
-        .map(|i| p.add(paint_mine(i, false), 0.6, 0.7))
-        .collect();
+    let mut nodes = HashMap::new();
+    nodes.insert(
+        NodeKind::Tree,
+        node_stages(p, NodeKind::Tree, |p| {
+            (0..6).map(|i| p.add(paint_tree(i), 0.7, 1.45)).collect()
+        }),
+    );
+    nodes.insert(
+        NodeKind::Berries,
+        node_stages(p, NodeKind::Berries, |p| {
+            (0..2).map(|i| p.add(paint_berries(i), 0.5, 0.6)).collect()
+        }),
+    );
+    nodes.insert(
+        NodeKind::GoldMine,
+        node_stages(p, NodeKind::GoldMine, |p| {
+            (0..3)
+                .map(|i| p.add(paint_mine(i, true), 0.6, 0.7))
+                .collect()
+        }),
+    );
+    nodes.insert(
+        NodeKind::StoneMine,
+        node_stages(p, NodeKind::StoneMine, |p| {
+            (0..3)
+                .map(|i| p.add(paint_mine(i, false), 0.6, 0.7))
+                .collect()
+        }),
+    );
     let mut buildings = HashMap::new();
     let mut units = HashMap::new();
     let mut sheet_units = HashMap::new();
     let mut sheet_frames = HashMap::new();
+    let mut work_units = HashMap::new();
+    let mut work_frames = HashMap::new();
     for player in 0..2u8 {
         let pc = player_rgb(player);
         for kind in BuildingKind::ALL {
@@ -456,27 +480,17 @@ fn pack_all(p: &mut Packer) -> Packed {
             buildings.insert((kind, player), sprite);
         }
         for &(kind, view, png) in sheets::SHEETS {
-            let (cell, frames) = sheets::frames(png, player);
-            let half = cell / 2;
-            let size = cell as f32 / sheets::SHEET_PPU;
-            // Anchor a bit above the feet, like the painted units.
-            let (ax, ay) = (size / 2.0, sheets::foot_y(cell) / sheets::SHEET_PPU - 0.12);
-            sheet_frames.insert((kind, view), frames.len() as u8);
-            // One crop for the whole strip, so frames keep their relative
-            // positions (no jitter) and only the transparent margin is lost.
-            let bounds = frames
-                .iter()
-                .filter_map(|f| opaque_bounds(f, half))
-                .fold((usize::MAX, 0, 0), |a, b| {
-                    (a.0.min(b.0), a.1.max(b.1), a.2.max(b.2))
-                });
-            for (frame, px) in frames.iter().enumerate() {
-                let sprite = if bounds.0 == usize::MAX {
-                    p.place(half, half, px, size, size, ax, ay)
-                } else {
-                    p.place_cropped(half, px, bounds, ax, ay)
-                };
+            let strip = pack_strip(p, png, player);
+            sheet_frames.insert((kind, view), strip.len() as u8);
+            for (frame, sprite) in strip.into_iter().enumerate() {
                 sheet_units.insert((kind, player, view, frame as u8), sprite);
+            }
+        }
+        for &(kind, work, view, png) in sheets::WORK_SHEETS {
+            let strip = pack_strip(p, png, player);
+            work_frames.insert((kind, work, view), strip.len() as u8);
+            for (frame, sprite) in strip.into_iter().enumerate() {
+                work_units.insert((kind, work, player, view, frame as u8), sprite);
             }
         }
         // Painted fallbacks only for kinds without any sheet view: they
@@ -496,16 +510,42 @@ fn pack_all(p: &mut Packer) -> Packed {
         .map(|&r| (r, p.add(paint_icon(r), 0.5, 0.5)))
         .collect();
     Packed {
-        trees,
-        berries,
-        gold,
-        stone,
+        nodes,
         buildings,
         units,
         sheet_units,
         sheet_frames,
+        work_units,
+        work_frames,
         icons,
     }
+}
+
+/// Packs one sheet strip for a player: one crop for the whole strip, so
+/// frames keep their relative positions (no jitter) and only the transparent
+/// margin is lost.
+fn pack_strip(p: &mut Packer, png: &[u8], player: u8) -> Vec<Sprite> {
+    let (cell, frames) = sheets::frames(png, player);
+    let half = cell / 2;
+    let size = cell as f32 / sheets::SHEET_PPU;
+    // Anchor a bit above the feet, like the painted units.
+    let (ax, ay) = (size / 2.0, sheets::foot_y(cell) / sheets::SHEET_PPU - 0.12);
+    let bounds = frames
+        .iter()
+        .filter_map(|f| opaque_bounds(f, half))
+        .fold((usize::MAX, 0, 0), |a, b| {
+            (a.0.min(b.0), a.1.max(b.1), a.2.max(b.2))
+        });
+    frames
+        .iter()
+        .map(|px| {
+            if bounds.0 == usize::MAX {
+                p.place(half, half, px, size, size, ax, ay)
+            } else {
+                p.place_cropped(half, px, bounds, ax, ay)
+            }
+        })
+        .collect()
 }
 
 /// Packs into the smallest atlas of `ATLAS_SIZES` that fits everything.
@@ -529,14 +569,13 @@ impl Art {
         Self {
             atlas,
             terrain: bake_terrain(world),
-            trees: packed.trees,
-            berries: packed.berries,
-            gold: packed.gold,
-            stone: packed.stone,
+            nodes: packed.nodes,
             buildings: packed.buildings,
             units: packed.units,
             sheet_units: packed.sheet_units,
             sheet_frames: packed.sheet_frames,
+            work_units: packed.work_units,
+            work_frames: packed.work_frames,
             icons: packed.icons,
         }
     }
@@ -570,15 +609,78 @@ impl Art {
         }
     }
 
-    pub fn node(&self, kind: NodeKind, id: u32) -> &Sprite {
-        let pick = |v: &'_ [Sprite]| id as usize % v.len();
-        match kind {
-            NodeKind::Tree => &self.trees[pick(&self.trees)],
-            NodeKind::Berries => &self.berries[pick(&self.berries)],
-            NodeKind::GoldMine => &self.gold[pick(&self.gold)],
-            NodeKind::StoneMine => &self.stone[pick(&self.stone)],
-        }
+    /// Sprite of a world object. `frac` is what is left of it (`0..=1`); it
+    /// picks the depletion stage (see `node_stage`).
+    /// Frame of a work animation (`phase` in `0..1` is the loop position), or
+    /// `None` when that unit has no sheet for it (the caller falls back to
+    /// the walk frame with a procedural lean).
+    pub fn work_frame(
+        &self,
+        kind: UnitKind,
+        work: WorkKind,
+        player: u8,
+        dir8: u8,
+        phase: f32,
+    ) -> Option<(&Sprite, bool)> {
+        let (want, flip) = View::from_dir8(dir8);
+        let view = View::ALL
+            .into_iter()
+            .filter(|v| self.work_frames.contains_key(&(kind, work, *v)))
+            .min_by_key(|v| (*v as i32 - want as i32).abs())?;
+        let n = self.work_frames[&(kind, work, view)].max(1);
+        let frame = ((phase.rem_euclid(1.0) * n as f32) as u8).min(n - 1);
+        let flip = flip && !matches!(view, View::S | View::N);
+        Some((&self.work_units[&(kind, work, player, view, frame)], flip))
     }
+
+    pub fn node(&self, kind: NodeKind, id: u32, frac: f32) -> &Sprite {
+        let stages = &self.nodes[&kind];
+        let v = &stages[node_stage(kind, frac, stages.len())];
+        &v[id as usize % v.len()]
+    }
+}
+
+/// Depletion stage for `frac` of a node left, out of `n` stages: a tree turns
+/// into a stump when little wood is left, other nodes split the range evenly.
+pub fn node_stage(kind: NodeKind, frac: f32, n: usize) -> usize {
+    if n <= 1 {
+        return 0;
+    }
+    let frac = frac.clamp(0.0, 1.0);
+    if kind == NodeKind::Tree {
+        return usize::from(frac <= 0.3);
+    }
+    (((1.0 - frac) * n as f32) as usize).min(n - 1)
+}
+
+/// Stages of a world object: the 3D renders from `assets/nodes` when there
+/// are some for `kind`, else one stage of painted variants.
+fn node_stages(
+    p: &mut Packer,
+    kind: NodeKind,
+    painted: impl FnOnce(&mut Packer) -> Vec<Sprite>,
+) -> Vec<Vec<Sprite>> {
+    let imgs: Vec<_> = sheets::NODE_IMAGES
+        .iter()
+        .filter(|(k, ..)| *k == kind)
+        .collect();
+    if imgs.is_empty() {
+        return vec![painted(p)];
+    }
+    let (ax, ay) = sheets::node_anchor(kind);
+    let n_stages = imgs.iter().map(|(_, s, ..)| *s).max().unwrap_or(0) + 1;
+    (0..n_stages)
+        .map(|stage| {
+            let mut v: Vec<_> = imgs.iter().filter(|(_, s, ..)| *s == stage).collect();
+            v.sort_by_key(|(_, _, variant, _)| *variant);
+            v.iter()
+                .map(|(_, _, _, png)| {
+                    let n = sheets::node_image(png);
+                    p.place(n.w, n.h, &n.px, n.wt, n.ht, ax, ay)
+                })
+                .collect()
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -1595,6 +1697,21 @@ fn paint_ram(pc: C, frame: u8) -> Canvas {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn node_stages_follow_what_is_left() {
+        use super::node_stage;
+        // A tree stays a tree until little wood is left, then it is a stump.
+        assert_eq!(node_stage(NodeKind::Tree, 1.0, 2), 0);
+        assert_eq!(node_stage(NodeKind::Tree, 0.31, 2), 0);
+        assert_eq!(node_stage(NodeKind::Tree, 0.3, 2), 1);
+        // Painted nodes have one stage whatever is left.
+        assert_eq!(node_stage(NodeKind::GoldMine, 0.1, 1), 0);
+        // Ore splits the range evenly and never runs past the last stage.
+        assert_eq!(node_stage(NodeKind::GoldMine, 1.0, 3), 0);
+        assert_eq!(node_stage(NodeKind::GoldMine, 0.5, 3), 1);
+        assert_eq!(node_stage(NodeKind::GoldMine, 0.0, 3), 2);
+    }
+
     use super::*;
 
     /// Lays canvases side by side on white, scaled up `up` times with

@@ -133,3 +133,42 @@ def render_unit(m, name, srcdir_of, cache, samples, out, report, anims):
                 SC.render(root, rig, act, SC.sample(act, n, loop), tmp, an, VIEWS)
                 for v in VIEWS:
                     to_strip(tmp, an, v, n, cell, os.path.join(report, f"{name}_{an}_{v}.png"))
+
+
+def import_clip(m, srcdir_of, spec, clip_spec):
+    """Brings an action from another model of the pack (same rig, same bone
+    names) into the scene and drops that model, keeping only its animation."""
+    src = srcdir_of(m, clip_spec.get("source", spec["source"]))
+    rig, meshes = SC.import_fbx(os.path.join(src, clip_spec["model"]), None)
+    for o in meshes + ([rig] if rig else []):
+        bpy.data.objects.remove(o, do_unlink=True)
+
+
+def render_actions(m, name, srcdir_of, cache, samples, out, report, only=None):
+    """Work strips: `<name>_<action>_<view>.png`, N frames each (docs/sprite-phase2.md).
+    An action is a clip (possibly borrowed from another model of the same rig)
+    with an optional tool in the hand."""
+    spec = m["unit"][name]
+    r = m["render"]
+    cell = spec.get("cell", r["cell"])
+    figure = spec.get("figure_px", r["figure_px"])
+    for an, a in spec.get("actions", {}).items():
+        if only and an not in only:
+            continue
+        s2 = dict(spec)
+        s2["weapons"] = [a["tool"]] if "tool" in a else []
+        tool = os.path.splitext(os.path.basename(a["tool"]["model"]))[0].lower() if "tool" in a else "tool"
+        s2["exclude_from_fit"] = list(spec.get("exclude_from_fit", [])) + [tool]
+        root, rig, meshes, _ = build_scene(m, s2, srcdir_of, cache, samples)
+        if "clip_from" in a:
+            import_clip(m, srcdir_of, spec, a["clip_from"])
+        SC.setup_render(cell, figure, spec["height"], samples, spec.get("exposure", r["exposure"]))
+        act = SC.action(a["clip"])
+        n = a.get("frames", 8)
+        frames = SC.sample(act, n, a.get("loop", True))
+        tmp = os.path.join(cache, "work", name, "frames")
+        SC.render(root, rig, act, frames, tmp, an, VIEWS)
+        os.makedirs(out, exist_ok=True)
+        for v in VIEWS:
+            to_strip(tmp, an, v, n, cell, os.path.join(out, f"{name}_{an}_{v}.png"))
+        print(f"  action {an}: {n} frames x {len(VIEWS)} views")

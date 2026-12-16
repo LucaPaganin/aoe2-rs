@@ -88,21 +88,26 @@ def check(m):
 # ------------------------------------------------------------------ render
 
 
-def render(m, names, quality, out, report, anims):
+def render(m, names, quality, out, report, anims, out_nodes):
     import bpy  # noqa: F401  (fail early with a clear message if missing)
 
     import buildings
+    import nodes
     import units
 
     samples = QUALITY[quality]
-    allnames = list(m.get("unit", {})) + list(m.get("building", {}))
+    allnames = list(m.get("unit", {})) + list(m.get("building", {})) + list(m.get("node", {}))
     todo = allnames if names == ["all"] else names
     for name in todo:
         print("== render", name)
         if name in m.get("unit", {}):
             units.render_unit(m, name, src_dir, CACHE, samples, out, report, anims)
+            if m["unit"][name].get("actions"):
+                units.render_actions(m, name, src_dir, CACHE, samples, out, report)
         elif name in m.get("building", {}):
             buildings.render_building(m, name, src_dir, CACHE, samples, out, report)
+        elif name in m.get("node", {}):
+            nodes.render_node(m, name, src_dir, CACHE, samples, out_nodes, report)
         else:
             sys.exit(f"unknown asset {name}")
 
@@ -114,6 +119,7 @@ def main():
     ap.add_argument("--quality", choices=list(QUALITY), default="final")
     ap.add_argument("--out", default=os.path.join(ROOT, "assets", "units"))
     ap.add_argument("--report", default=None)
+    ap.add_argument("--out-nodes", default="assets/nodes", help="where trees, ore and bushes go")
     ap.add_argument("--anims", action="store_true", help="also render attack/idle/death for the report")
     a = ap.parse_args()
     m = manifest()
@@ -123,7 +129,7 @@ def main():
         sys.exit(0 if check(m) else 1)
     else:
         sys.path.insert(0, HERE)
-        render(m, a.names or ["all"], a.quality, a.out, a.report, a.anims)
+        render(m, a.names or ["all"], a.quality, a.out, a.report, a.anims, a.out_nodes)
 
 
 if __name__ == "__main__":

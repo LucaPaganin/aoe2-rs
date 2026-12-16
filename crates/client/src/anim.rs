@@ -45,6 +45,9 @@ const GAIT_RATE: f32 = 9.0;
 /// Frames per second used to finish a step when a unit stops.
 const SETTLE_FPS: f32 = 10.0;
 
+/// Seconds of real time for one loop of a work animation (one axe swing).
+pub const WORK_CYCLE: f32 = 0.9;
+
 /// Distance (tiles) covered by one full walk cycle, i.e. two steps. Tuned so
 /// the feet roughly match the ground speed in the sheets.
 pub fn cycle_len(kind: UnitKind) -> f32 {
@@ -79,6 +82,8 @@ pub struct UnitAnim {
     pub moving: bool,
     /// 0 standing .. 1 walking, eased so the procedural pose fades.
     pub gait: f32,
+    /// Seconds a unit has been drawn so far; work loops run on it.
+    work_clock: f32,
     last_hp: f32,
     /// Seconds of red hit-flash left.
     pub flash: f32,
@@ -100,6 +105,11 @@ impl UnitAnim {
     /// Horizontal part of the heading, `-1..=1` (east positive).
     pub fn heading_x(&self) -> f32 {
         self.heading.x
+    }
+
+    /// Position in a work loop, `0..1`, out of step between units (`id`).
+    pub fn work_phase(&self, id: EntityId) -> f32 {
+        (self.work_clock / WORK_CYCLE + id.0 as f32 * 0.37).rem_euclid(1.0)
     }
 
     /// Sheet or painter frame to show.
@@ -194,6 +204,7 @@ pub fn update(anims: &mut AnimMap, world: &World, dt: f32, alpha: f32) {
         }
         a.last_hp = e.hp;
         a.flash = (a.flash - dt).max(0.0);
+        a.work_clock = (a.work_clock + dt) % 1000.0;
 
         // Tick bookkeeping: movement is judged per sim tick, never per frame.
         let mut snapped = false;

@@ -10,6 +10,7 @@ use realms_sim::UnitKind;
 use crate::anim::{self, idle_pose, walk_pose};
 use crate::art::{self, Sprite, MILL_HUB};
 use crate::fx;
+use crate::sheets::WorkKind;
 use crate::{Action, Button, Camera, Game, Icon, Mode, MINIMAP, PANEL_H, TOP_BAR};
 
 const PANEL_BG: Color = Color::new(0.16, 0.12, 0.08, 0.97);
@@ -483,9 +484,9 @@ fn draw_rally(game: &Game, from: WPos, rally: WPos) {
 }
 
 fn draw_node(game: &Game, e: &Entity, k: NodeKind) {
-    let sprite = game.art.node(k, e.id.0);
-    // Depleting nodes shrink a little.
     let full = k.initial_amount();
+    let sprite = game.art.node(k, e.id.0, (e.amount / full).clamp(0.0, 1.0));
+    // Depleting nodes shrink a little.
     let fade = if k == NodeKind::Tree {
         1.0
     } else {
@@ -579,7 +580,7 @@ fn draw_sails(game: &Game, anchor: WPos, overhang: f32) {
 fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
     let owner = e.owner.unwrap_or(0);
     let anim = game.anim.get(&e.id).copied().unwrap_or_default();
-    let (sprite, flip) = game
+    let (mut sprite, mut flip) = game
         .art
         .unit(k, owner, anim.dir8, anim.facing_left, anim.frame());
     // Poses: strikes are driven by the attack cooldown (1 right after a hit,
@@ -596,6 +597,27 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
         }
     ) && !anim.moving;
     let building = matches!(e.order, Order::Build { .. }) && !anim.moving;
+    // A work sheet, when there is one, replaces the walk frame and the lean.
+    let work_kind = match e.order {
+        Order::Gather {
+            resource,
+            returning: false,
+            ..
+        } if !anim.moving => match resource {
+            ResourceKind::Wood => Some(WorkKind::Chop),
+            ResourceKind::Gold | ResourceKind::Stone => Some(WorkKind::Mine),
+            ResourceKind::Food => Some(WorkKind::Forage),
+        },
+        Order::Build { .. } if !anim.moving => Some(WorkKind::Build),
+        _ => None,
+    };
+    let work_sheet = work_kind.and_then(|w| {
+        game.art
+            .work_frame(k, w, owner, anim.dir8, anim.work_phase(e.id))
+    });
+    if let Some((s, f)) = work_sheet {
+        (sprite, flip) = (s, f);
+    }
     let (mut lean, mut lunge) = (0.0f32, 0.0f32);
     if attacking && e.cooldown > 0.0 {
         let phase = (e.cooldown / k.stats().cooldown).clamp(0.0, 1.0);
@@ -613,10 +635,10 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
                 lunge = 0.06 * strike;
             }
         }
-    } else if gathering && k == UnitKind::Worker {
+    } else if gathering && k == UnitKind::Worker && work_sheet.is_none() {
         lean = 0.3 * (time * 7.0 + seed).sin();
         lunge = 0.02 * (time * 7.0 + seed).sin().max(0.0);
-    } else if building {
+    } else if building && work_sheet.is_none() {
         lean = 0.25 * (time * 10.0 + seed).sin().abs();
     }
     // Walking and standing get a procedural pose on top of the sheet frame;
@@ -907,7 +929,7 @@ fn portrait(game: &Game, e: &Entity) -> Option<Sprite> {
     match e.kind {
         EntityKind::Unit(k) => Some(*game.art.unit(k, e.owner.unwrap_or(0), 0, false, 0).0),
         EntityKind::Building(k) => game.art.buildings.get(&(k, e.owner.unwrap_or(0))).copied(),
-        EntityKind::Node(k) => Some(*game.art.node(k, e.id.0)),
+        EntityKind::Node(k) => Some(*game.art.node(k, e.id.0, 1.0)),
     }
 }
 
