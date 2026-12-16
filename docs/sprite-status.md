@@ -11,7 +11,7 @@ West views (SW, W, NW) are mirrors and are never generated.
 | Unit    | S  | SE | E  | NE | N  | Notes |
 |---------|----|----|----|----|----|-------|
 | Soldier | ✅ | ✅ | ✅ | ✅ | ✅ | Front sheet is the style reference for every unit. |
-| Worker  | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | Tunic is a lighter blue than the soldier's; the recolour still catches it. |
+| Worker  | ✅ | ✅ | ✅ | ⬜ | ⬜ | Tunic is a lighter blue than the soldier's; the recolour still catches it. |
 | Pikeman | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | |
 | Archer  | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | |
 | Rider   | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | Wider than a foot unit: needs a bigger import cell. |
