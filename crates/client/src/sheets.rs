@@ -77,6 +77,16 @@ pub const SHEETS: &[(UnitKind, View, &[u8])] = &[
         View::S,
         include_bytes!("../../../assets/units/worker_s.png"),
     ),
+    (
+        UnitKind::Worker,
+        View::SE,
+        include_bytes!("../../../assets/units/worker_se.png"),
+    ),
+    (
+        UnitKind::Worker,
+        View::E,
+        include_bytes!("../../../assets/units/worker_e.png"),
+    ),
 ];
 
 /// Frames of a decoded sheet, recoloured for one player, as RGBA8 at the
