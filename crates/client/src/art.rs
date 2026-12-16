@@ -1458,40 +1458,54 @@ fn paint_ram(pc: C, frame: u8) -> Canvas {
 mod tests {
     use super::*;
 
-    /// Writes the painted units (player 0, all walk frames, 6x nearest
-    /// upscale on white) to `target/unit-sketches/` as shape references for
-    /// new sprite sheets. Run with
-    /// `cargo test -p realms-client --release dump_unit_sketches -- --ignored`.
-    #[test]
-    #[ignore]
-    fn dump_unit_sketches() {
-        const UP: usize = 6;
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/unit-sketches");
-        std::fs::create_dir_all(dir).unwrap();
-        for kind in UnitKind::ALL {
-            let frames: Vec<_> = (0..WALK_FRAMES)
-                .map(|f| paint_unit(kind, player_rgb(0), f).0.into_rgba8())
-                .collect();
-            let (fw, fh) = (frames[0].0, frames[0].1);
-            let pad = 8;
-            let (w, h) = ((fw + pad) * frames.len() * UP, (fh + pad) * UP);
-            let mut img = Image::gen_image_color(w as u16, h as u16, WHITE);
-            let data = img.get_image_data_mut();
-            for (i, (_, _, px)) in frames.iter().enumerate() {
-                for y in 0..fh * UP {
-                    for x in 0..fw * UP {
-                        let s = ((y / UP) * fw + x / UP) * 4;
-                        let a = px[s + 3] as f32 / 255.0;
-                        let c = |k: usize| (px[s + k] as f32 * a + 255.0 * (1.0 - a)) as u8;
-                        let ox = i * (fw + pad) * UP + pad * UP / 2 + x;
-                        let oy = pad * UP / 2 + y;
-                        // `export_png` writes rows bottom-up.
-                        data[(h - 1 - oy) * w + ox] = [c(0), c(1), c(2), 255];
-                    }
+    /// Lays canvases side by side on white, scaled up `up` times with
+    /// nearest-neighbour, bottom-aligned, and writes them as a PNG.
+    fn write_sketch(canvases: Vec<Canvas>, up: usize, path: &str) {
+        let frames: Vec<_> = canvases.into_iter().map(Canvas::into_rgba8).collect();
+        let cell_w = frames.iter().map(|f| f.0).max().unwrap_or(1);
+        let cell_h = frames.iter().map(|f| f.1).max().unwrap_or(1);
+        let pad = 8;
+        let (w, h) = ((cell_w + pad) * frames.len() * up, (cell_h + pad) * up);
+        let mut img = Image::gen_image_color(w as u16, h as u16, WHITE);
+        let data = img.get_image_data_mut();
+        for (i, (fw, fh, px)) in frames.iter().enumerate() {
+            let x0 = (i * (cell_w + pad) + pad / 2 + (cell_w - fw) / 2) * up;
+            let y0 = (pad / 2 + cell_h - fh) * up;
+            for y in 0..fh * up {
+                for x in 0..fw * up {
+                    let s = ((y / up) * fw + x / up) * 4;
+                    let a = px[s + 3] as f32 / 255.0;
+                    let c = |k: usize| (px[s + k] as f32 * a + 255.0 * (1.0 - a)) as u8;
+                    // `export_png` writes rows bottom-up.
+                    data[(h - 1 - (y0 + y)) * w + x0 + x] = [c(0), c(1), c(2), 255];
                 }
             }
-            let name = kind.stats().name.to_lowercase();
-            img.export_png(&format!("{dir}/{name}.png"));
+        }
+        img.export_png(path);
+    }
+
+    /// Writes the painted art (player 0) to `target/sketches/` as shape
+    /// references for generated sprites: `unit_<kind>.png` with the 4 walk
+    /// frames, `building_<kind>.png` with one building. Run with
+    /// `cargo test -p realms-client --release dump_sketches -- --ignored`.
+    #[test]
+    #[ignore]
+    fn dump_sketches() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/sketches");
+        std::fs::create_dir_all(dir).unwrap();
+        let pc = player_rgb(0);
+        let file = |kind: &str, name: &str| {
+            format!("{dir}/{kind}_{}.png", name.to_lowercase().replace(' ', ""))
+        };
+        for kind in UnitKind::ALL {
+            let frames = (0..WALK_FRAMES)
+                .map(|f| paint_unit(kind, pc, f).0)
+                .collect();
+            write_sketch(frames, 6, &file("unit", kind.stats().name));
+        }
+        for kind in BuildingKind::ALL {
+            let canvas = paint_building(kind, pc).0;
+            write_sketch(vec![canvas], 3, &file("building", kind.stats().name));
         }
     }
 }

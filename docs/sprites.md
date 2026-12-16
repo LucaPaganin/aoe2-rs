@@ -99,11 +99,24 @@ Per view:
   view). We see the back of the helmet, the back of the mail shirt and the
   belt; the shield is on his left arm, the sword in the right hand."
 
-Shape references for units that have no sheet yet (the painted sprites,
-upscaled on white): `cargo test -p realms-client --release dump_unit_sketches
--- --ignored` writes them to `target/unit-sketches/`. Generate the front (`s`)
-sheet of a new unit from its sketch plus the soldier sheet as style reference,
-then the other views from that front sheet.
+Shape references (the painted sprites, upscaled on white) live in
+`assets/sketches/`: `unit_<kind>.png` with the 4 walk frames and
+`building_<kind>.png`. Regenerate them after changing a painter with
+`cargo test -p realms-client --release dump_sketches -- --ignored` (writes
+`target/sketches/`, copy the files over). Generate the front (`s`) sheet of a
+new unit from its sketch plus the soldier sheet as style reference, then the
+other views from that front sheet.
+
+## Buildings
+
+Not wired into the game yet: buildings still use the painters. Their sketches
+are ready so art can be generated ahead of time. A building has one view
+only (no facing, no animation), anchored on the footprint's top-left with the
+roof overhanging above it, so a raw building image is one figure on magenta,
+team colour in royal blue on banners and flags only. The Mill's rotating
+sails are drawn separately by the client and must not be in its image. Raw
+files go in `assets/raw/building_<kind>.png`; the import and loader for them
+come with the first building.
 
 Tips:
 
