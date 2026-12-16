@@ -1,0 +1,141 @@
+# Single source of truth for the 3D sprite pipeline (docs/sprite-pipeline.md).
+# Every source must be CC0-1.0: `build.py check` refuses anything else.
+# Sources are downloaded into $FERRUM_SPRITE_CACHE (default ~/.cache/ferrum-sprites)
+# and never committed.
+
+[render]
+# Phase 1 output: the strips the client already loads (docs/sprites.md).
+views = ["s", "se", "e", "ne", "n"]
+cell = 160            # px, 128 px per tile
+figure_px = 104       # standing figure height in the cell
+exposure = 0.4        # scene exposure; dark textures are lifted per unit with texture_gain
+
+[source.rpg]
+name = "Quaternius, RPG Characters (Nov 2020)"
+url = "https://opengameart.org/sites/default/files/rpg_characters_-_nov_2020.zip"
+sha256 = "5399e0cfaf313ff362455de4086488d093465434b1b93b0ced649f3773a15fd7"
+license = "CC0-1.0"
+author = "Quaternius"
+page = "https://opengameart.org/content/lowpoly-rpg-characters"
+root = "RPG Characters - Nov 2020"
+
+[source.animated]
+name = "Quaternius, Ultimate Animated Character Pack (Nov 2019)"
+url = "https://opengameart.org/sites/default/files/ultimate_animated_character_pack_by_quaternius.zip"
+sha256 = "0295062cbc72da52ee804f39ac38694901a40458011f9b2638fc7ef13ed509da"
+license = "CC0-1.0"
+author = "Quaternius"
+page = "https://opengameart.org/content/animated-characters-pack"
+root = "Ultimate Animated Character Pack - Nov 2019"
+
+[source.weapons]
+name = "Quaternius, Medieval Weapons Pack (Sept 2018)"
+url = "https://opengameart.org/sites/default/files/Medieval%20Weapons%20Pack%20-%20Sept%202018.zip"
+sha256 = "b8a18124c460387a02b9ed3e940229eaa091b540699fad75627d0c0291d33912"
+license = "CC0-1.0"
+author = "Quaternius"
+page = "https://opengameart.org/content/lowpoly-medieval-weapons"
+root = "Medieval Weapons Pack - Sept 2018"
+
+[source.farm]
+name = "Quaternius, Farm Animals"
+url = "https://opengameart.org/sites/default/files/Farm%20Animals%20by%20%40Quaternius.zip"
+sha256 = "9ff42b7e2445eaf259e4734c08172637db92e4b59a6145909ac56d946152c39b"
+license = "CC0-1.0"
+author = "Quaternius"
+page = "https://opengameart.org/content/lowpoly-animated-farm-animal-pack"
+root = "."
+
+[source.village]
+name = "Quaternius, Medieval Village Pack (Dec 2020)"
+url = "https://opengameart.org/sites/default/files/medieval_village_pack_-_dec_2020.zip"
+sha256 = "c38d8632c3c883043809a5db9b2f47b7033e298ab4bd073bb5c29ad323df60fc"
+license = "CC0-1.0"
+author = "Quaternius"
+page = "https://opengameart.org/content/lowpoly-medieval-village-pack"
+root = "Medieval Village Pack - Dec 2020"
+
+[source.modbuild]
+name = "Quaternius, Modular Medieval Pack"
+url = "https://opengameart.org/sites/default/files/Modular%20Medieval%20Pack%20by%20%40Quaternius_0.zip"
+sha256 = "a54ab75eba5eb7ff4a95736bf6d16016684370eebd986e3ef64f281d66290891"
+license = "CC0-1.0"
+author = "Quaternius"
+page = "https://opengameart.org/content/lowpoly-medieval-buildings"
+root = "."
+
+[source.crops]
+name = "Quaternius, Crops Pack"
+url = "https://opengameart.org/sites/default/files/nature_crops_pack_by_quaternius.zip"
+sha256 = "48de7f1e092750a3832501e79d1463abeec8218c76090fc4b81fa8dfccacdb52"
+license = "CC0-1.0"
+author = "Quaternius"
+page = "https://opengameart.org/content/lowpoly-crops-pack"
+root = "."
+
+# ---------------------------------------------------------------- units
+
+[unit.soldier]
+kind = "Soldier"
+source = "rpg"
+model = "FBX/Warrior.fbx"
+textures = "Textures"
+# cloth colour -> team blue: material -> [hue_lo, hue_hi, sat_min, (val_min = 0.2)]
+team_key = { Warrior_Texture = [0.94, 0.045, 0.5] }
+height = 1.75         # metres, body without the weapon
+walk = "Walk"
+attack = "Sword_Attack"
+idle = "Idle"
+death = "Death"
+foot_bones = ["Foot.L", "Foot.R"]
+texture_gain = 1.5
+exclude_from_fit = ["sword"]
+
+[unit.archer]
+kind = "Archer"
+source = "rpg"
+model = "FBX/Ranger.fbx"
+textures = "Textures"
+team_key = { Ranger_Texture = [0.33, 0.60, 0.15, 0.12] }
+height = 1.75
+walk = "Walk"
+attack = "Bow_Attack_Shoot"
+idle = "Idle"
+death = "Death"
+foot_bones = ["Foot.L", "Foot.R"]
+texture_gain = 1.5
+exclude_from_fit = ["bow"]
+texture_alias = { Bow_Texture = "Ranger_Bow_Texture" }
+
+[unit.worker]
+kind = "Worker"
+source = "rpg"
+model = "FBX/Monk.fbx"
+textures = "Textures"
+team_key = { Monk_Texture = [0.10, 0.17, 0.25] }
+height = 1.70
+walk = "Walk"
+attack = "Attack"
+idle = "Idle"
+death = "Death"
+foot_bones = ["Foot.L", "Foot.R"]
+texture_gain = 1.5
+
+[unit.pikeman]
+kind = "Pikeman"
+source = "rpg"
+model = "FBX/Warrior.fbx"
+textures = "Textures"
+team_key = { Warrior_Texture = [0.94, 0.045, 0.5] }
+height = 1.75
+walk = "Walk"
+attack = "Sword_Attack"
+idle = "Idle"
+death = "Death"
+foot_bones = ["Foot.L", "Foot.R"]
+texture_gain = 1.5
+hide = ["sword"]
+exclude_from_fit = ["spear"]
+weapons = [
+  { source = "weapons", model = "FBX/Spear.fbx", bone = "Weapon.R", length = 4.3, grip = 0.3, loc = [0, 0, 0], rot = [0, -90, 0] },
+]

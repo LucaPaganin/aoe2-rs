@@ -31,6 +31,15 @@ def outline(im):
     return base
 
 
+def contact(out_dir, name, views, cell, dst):
+    """One image with the 5 game strips of a unit, one row per view."""
+    rows = [Image.open(os.path.join(out_dir, f"{name}_{v}.png")) for v in views]
+    sheet = Image.new("RGBA", (rows[0].width, cell * len(rows)), (96, 120, 70, 255))
+    for i, r in enumerate(rows):
+        sheet.alpha_composite(r, (0, i * cell))
+    sheet.save(dst)
+
+
 def main():
     src, dst = sys.argv[1], sys.argv[2]
     os.makedirs(dst, exist_ok=True)
