@@ -10,7 +10,7 @@ West views (SW, W, NW) are mirrors and are never generated.
 
 | Unit    | S  | SE | E  | NE | N  | Notes |
 |---------|----|----|----|----|----|-------|
-| Soldier | ✅ | ✅ | ✅ | ⬜ | ⬜ | Front sheet is the style reference for every unit. |
+| Soldier | ✅ | ✅ | ✅ | ✅ | ⬜ | Front sheet is the style reference for every unit. |
 | Worker  | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | |
 | Pikeman | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | |
 | Archer  | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | |
