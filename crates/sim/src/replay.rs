@@ -70,6 +70,9 @@ pub fn encode_command(cmd: &Command) -> String {
             format!("garrison {} {}", ids(units), building.0)
         }
         Command::Ungarrison { building } => format!("ungarrison {}", building.0),
+        Command::Deposit { units, building } => {
+            format!("deposit {} {}", ids(units), building.0)
+        }
         Command::Queue { command } => format!("queue {}", encode_command(command)),
         Command::Alarm { building } => format!("alarm {}", building.0),
         Command::AllClear { building } => format!("allclear {}", building.0),
@@ -168,6 +171,10 @@ pub fn decode_command(line: &str) -> Option<Command> {
             building: id(bld)?,
         },
         ("ungarrison", _, _) => Command::Ungarrison { building: id(a)? },
+        ("deposit", Some(bld), _) => Command::Deposit {
+            units: parse_ids(a)?,
+            building: id(bld)?,
+        },
         ("alarm", _, _) => Command::Alarm { building: id(a)? },
         ("allclear", _, _) => Command::AllClear { building: id(a)? },
         ("reseed", _, _) => Command::SetAutoReseed {
@@ -349,6 +356,10 @@ mod tests {
             Command::SetAutoReseed { on: false },
             Command::SetAutoReseed { on: true },
             Command::Ungarrison {
+                building: EntityId(8),
+            },
+            Command::Deposit {
+                units: vec![EntityId(1), EntityId(2)],
                 building: EntityId(8),
             },
         ]

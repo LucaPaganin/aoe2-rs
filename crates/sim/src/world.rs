@@ -85,6 +85,12 @@ pub enum Order {
     Garrison {
         building: EntityId,
     },
+    /// Carry a load to a specific drop-off building, hand it in, then go back
+    /// to `resume` (the node that was being worked) if there was one.
+    Deposit {
+        building: EntityId,
+        resume: Option<(EntityId, ResourceKind)>,
+    },
     /// Stay next to a friendly unit.
     Follow {
         target: EntityId,
@@ -306,6 +312,12 @@ pub enum Command {
     },
     /// Let everyone out of a building.
     Ungarrison {
+        building: EntityId,
+    },
+    /// Workers carrying a load take it to a drop-off building and then return
+    /// to what they were gathering.
+    Deposit {
+        units: Vec<EntityId>,
         building: EntityId,
     },
     /// Shift-queue a unit command: units that are busy do it after what they
@@ -986,6 +998,36 @@ impl World {
                     self.give_order(id, Order::Garrison { building });
                 }
             }
+            Command::Deposit { units, building } => {
+                let b = self
+                    .entities
+                    .get(&building)
+                    .filter(|b| b.owner == Some(player) && b.is_complete() && b.alive())
+                    .ok_or(CommandError::InvalidTarget)?;
+                let accepts: &[ResourceKind] =
+                    b.building_kind().map_or(&[][..], |k| k.stats().dropoff);
+                let mut any = false;
+                for id in self.own_units(player, &units, true) {
+                    let u = &self.entities[&id];
+                    let Some((res, _)) =
+                        u.carrying.filter(|(r, a)| *a > 0.0 && accepts.contains(r))
+                    else {
+                        continue;
+                    };
+                    let resume = match u.order {
+                        Order::Gather { node, resource, .. } if resource == res => {
+                            Some((node, resource))
+                        }
+                        Order::Deposit { resume, .. } => resume,
+                        _ => None,
+                    };
+                    self.give_order(id, Order::Deposit { building, resume });
+                    any = true;
+                }
+                if !any {
+                    return Err(CommandError::NoValidUnits);
+                }
+            }
             Command::Ungarrison { building } => {
                 let valid = self
                     .entities
@@ -1345,6 +1387,7 @@ impl World {
                             | Order::Gather { .. }
                             | Order::Build { .. }
                             | Order::Garrison { .. }
+                            | Order::Deposit { .. }
                     );
                 let priority = if working {
                     8.0
@@ -1556,6 +1599,63 @@ impl World {
         }
     }
 
+    /// Walks a loaded worker to `building`, hands in the cargo and goes back
+    /// to work.
+    fn do_deposit(
+        &mut self,
+        e: &mut Entity,
+        building: EntityId,
+        resume: Option<(EntityId, ResourceKind)>,
+    ) {
+        let owner = e.owner.expect("units have owners");
+        let target = self
+            .entities
+            .get(&building)
+            .filter(|b| b.alive() && b.is_complete() && b.owner == e.owner)
+            .map(|b| (b.rect, b.building_kind()));
+        let load = e.carrying.filter(|(r, _)| {
+            target
+                .as_ref()
+                .and_then(|(_, k)| *k)
+                .is_some_and(|k| k.stats().dropoff.contains(r))
+        });
+        let (Some((rect, _)), Some((res, amount))) = (target, load) else {
+            // The building is gone, or cannot take this load: carry on with
+            // the old job (it drops off at the nearest suitable building).
+            e.set_order(match (resume, e.carrying) {
+                (Some((node, resource)), Some(_)) => Order::Gather {
+                    node,
+                    resource,
+                    returning: true,
+                },
+                (Some((node, resource)), None) => Order::Gather {
+                    node,
+                    resource,
+                    returning: false,
+                },
+                _ => Order::Idle,
+            });
+            return;
+        };
+        let speed = UnitKind::Worker.stats().speed;
+        match self.approach(e, rect, 1, speed) {
+            Approach::Arrived => {
+                *self.players[owner as usize].stock.get_mut(res) += amount.round() as u32;
+                e.carrying = None;
+                e.set_order(match resume {
+                    Some((node, resource)) => Order::Gather {
+                        node,
+                        resource,
+                        returning: false,
+                    },
+                    None => Order::Idle,
+                });
+            }
+            Approach::Moving => {}
+            Approach::Unreachable => e.set_order(Order::Idle),
+        }
+    }
+
     /// Moves units that reached their garrison building inside it.
     fn process_garrison(&mut self) {
         let entering = std::mem::take(&mut self.entering);
@@ -1567,8 +1667,19 @@ impl World {
             if !room {
                 continue;
             }
-            if let Some(u) = self.entities.remove(&unit) {
-                self.entities.get_mut(&building).unwrap().garrison.push(u);
+            if let Some(mut u) = self.entities.remove(&unit) {
+                let b = self.entities.get_mut(&building).unwrap();
+                // Sheltering at a drop-off building hands in the cargo first,
+                // so a worker sent "home" with a full load does not lose it.
+                if let (Some((res, amount)), Some(owner)) = (u.carrying, u.owner) {
+                    if b.building_kind()
+                        .is_some_and(|k| k.stats().dropoff.contains(&res))
+                    {
+                        *self.players[owner as usize].stock.get_mut(res) += amount.round() as u32;
+                        u.carrying = None;
+                    }
+                }
+                b.garrison.push(u);
             }
         }
     }
@@ -1578,7 +1689,7 @@ impl World {
         let centre = TilePos::from_vec(building.rect.center());
         let mut taken: Vec<TilePos> = Vec::new();
         for mut u in std::mem::take(&mut building.garrison) {
-            let spot = (0..12)
+            let spot = (0..40)
                 .flat_map(|r| {
                     let r: i32 = r;
                     (-r..=r).flat_map(move |dy| (-r..=r).map(move |dx| (dx, dy)))
@@ -1587,7 +1698,12 @@ impl World {
                 .find(|t| {
                     self.map.is_walkable(*t) && !taken.contains(t) && !building.rect.contains(*t)
                 });
-            let Some(t) = spot else { continue };
+            let Some(t) = spot else {
+                // No free ground anywhere near: keep the unit inside rather
+                // than let it vanish.
+                building.garrison.push(u);
+                continue;
+            };
             taken.push(t);
             u.pos = t.center();
             let next = u.resume.take().unwrap_or(Order::Idle);
@@ -1666,8 +1782,11 @@ impl World {
         // `e` is temporarily out of `entities` while it updates, so add its own
         // population room back in.
         let own_room = e.building_kind().map_or(0, |k| k.stats().pop_provided);
+        // The same goes for the units sheltering inside it, which `pop_used`
+        // counts through the building.
         let cap = (self.pop_cap(owner) + own_room).min(POP_LIMIT);
-        if e.train_timer == 0.0 && self.pop_used(owner) >= cap {
+        let used = self.pop_used(owner) + e.garrison.len() as u32;
+        if e.train_timer == 0.0 && used >= cap {
             return; // housed: wait for more population room
         }
         let unit = *e.queue.front().unwrap();
@@ -1873,6 +1992,7 @@ impl World {
             } => self.do_gather(e, node, resource, returning),
             Order::Build { site } => self.do_build(e, site),
             Order::Garrison { building } => self.do_garrison(e, building),
+            Order::Deposit { building, resume } => self.do_deposit(e, building, resume),
             Order::Follow { target } => {
                 let goal = self
                     .entities
@@ -3475,6 +3595,119 @@ mod tests {
         w.issue(0, Command::Ungarrison { building: tower }).unwrap();
         assert!(w.entities.contains_key(&u));
         assert!(w.entities[&tower].garrison.is_empty());
+    }
+
+    #[test]
+    fn garrisoned_units_count_while_their_building_trains() {
+        // The training building is out of `entities` while it updates, so its
+        // own garrison used to go missing from the population count and let
+        // the player train past the cap.
+        let mut w = world();
+        w.set_fog(false);
+        let th = w
+            .spawn_building(0, BuildingKind::TownHall, TilePos::new(5, 5), true)
+            .unwrap();
+        for i in 0..5 {
+            let u = w.spawn_unit(0, UnitKind::Worker, Vec2::new(10.5 + i as f32, 6.5));
+            w.issue(
+                0,
+                Command::Garrison {
+                    units: vec![u],
+                    building: th,
+                },
+            )
+            .unwrap();
+        }
+        run(&mut w, 6.0);
+        assert_eq!(w.entities[&th].garrison.len(), 5);
+        assert_eq!(w.pop_used(0), 5);
+        w.players[0].stock.food = 1000;
+        w.issue(
+            0,
+            Command::Train {
+                building: th,
+                unit: UnitKind::Worker,
+            },
+        )
+        .unwrap();
+        run(&mut w, 20.0);
+        assert_eq!(w.pop_used(0), 5, "population must stay at the cap");
+        assert!(w.pop_used(0) <= w.pop_cap(0));
+    }
+
+    #[test]
+    fn sheltering_at_a_drop_off_hands_in_the_cargo() {
+        let mut w = world();
+        w.set_fog(false);
+        let th = w
+            .spawn_building(0, BuildingKind::TownHall, TilePos::new(5, 5), true)
+            .unwrap();
+        let u = w.spawn_unit(0, UnitKind::Worker, Vec2::new(10.5, 6.5));
+        w.entities.get_mut(&u).unwrap().carrying = Some((ResourceKind::Wood, 10.0));
+        let wood = w.players[0].stock.wood;
+        w.issue(
+            0,
+            Command::Garrison {
+                units: vec![u],
+                building: th,
+            },
+        )
+        .unwrap();
+        run(&mut w, 6.0);
+        assert!(!w.entities.contains_key(&u));
+        assert_eq!(w.players[0].stock.wood, wood + 10);
+        assert_eq!(w.entities[&th].garrison[0].carrying, None);
+    }
+
+    #[test]
+    fn deposit_hands_in_the_load_and_resumes_gathering() {
+        let mut w = world();
+        w.set_fog(false);
+        let th = w
+            .spawn_building(0, BuildingKind::TownHall, TilePos::new(5, 5), true)
+            .unwrap();
+        let tree = w.spawn_node(NodeKind::Tree, TilePos::new(20, 6)).unwrap();
+        let u = w.spawn_unit(0, UnitKind::Worker, Vec2::new(19.5, 8.5));
+        w.issue(
+            0,
+            Command::Gather {
+                units: vec![u],
+                node: tree,
+            },
+        )
+        .unwrap();
+        run(&mut w, 3.0);
+        let carried = w.entities[&u].carrying.expect("gathering").1;
+        assert!(carried > 0.0);
+        let wood = w.players[0].stock.wood;
+        w.issue(
+            0,
+            Command::Deposit {
+                units: vec![u],
+                building: th,
+            },
+        )
+        .unwrap();
+        run(&mut w, 15.0);
+        assert!(w.entities.contains_key(&u), "worker must stay in the world");
+        assert!(w.entities[&th].garrison.is_empty());
+        assert!(w.players[0].stock.wood >= wood + carried.round() as u32);
+        assert!(matches!(
+            w.entities[&u].order,
+            Order::Gather { node, .. } if node == tree
+        ));
+        // An empty worker has nothing to deposit.
+        let idle = w.spawn_unit(0, UnitKind::Worker, Vec2::new(12.5, 6.5));
+        assert_eq!(
+            w.issue(
+                0,
+                Command::Deposit {
+                    units: vec![idle],
+                    building: th,
+                },
+            ),
+            Err(CommandError::NoValidUnits)
+        );
     }
 
     #[test]

@@ -657,6 +657,40 @@ impl Game {
             let shelter = t.owner == Some(self.me)
                 && t.is_complete()
                 && t.building_kind().is_some_and(|k| k.stats().garrison > 0);
+            // Loaded workers hand in their cargo and go back to work; the
+            // rest (and unloaded workers) shelter inside.
+            let loaded: Vec<EntityId> = workers
+                .iter()
+                .copied()
+                .filter(|u| {
+                    self.world.entities.get(u).is_some_and(|w| {
+                        w.carrying.is_some_and(|(r, a)| {
+                            a > 0.0
+                                && t.building_kind()
+                                    .is_some_and(|k| k.stats().dropoff.contains(&r))
+                        })
+                    })
+                })
+                .collect();
+            if t.owner == Some(self.me) && t.is_complete() && !loaded.is_empty() {
+                let rest: Vec<EntityId> = units
+                    .iter()
+                    .copied()
+                    .filter(|u| !loaded.contains(u))
+                    .collect();
+                self.issue(Command::Deposit {
+                    units: loaded,
+                    building: id,
+                });
+                if shelter && !rest.is_empty() {
+                    self.issue_unit(Command::Garrison {
+                        units: rest,
+                        building: id,
+                    });
+                }
+                self.mark(p, GREEN);
+                return;
+            }
             if shelter {
                 self.issue_unit(Command::Garrison {
                     units,
