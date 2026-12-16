@@ -70,6 +70,9 @@ pub fn encode_command(cmd: &Command) -> String {
             format!("garrison {} {}", ids(units), building.0)
         }
         Command::Ungarrison { building } => format!("ungarrison {}", building.0),
+        Command::Deposit { units, building } => {
+            format!("deposit {} {}", ids(units), building.0)
+        }
     }
 }
 
@@ -159,6 +162,10 @@ pub fn decode_command(line: &str) -> Option<Command> {
             building: id(bld)?,
         },
         ("ungarrison", _, _) => Command::Ungarrison { building: id(a)? },
+        ("deposit", Some(bld), _) => Command::Deposit {
+            units: parse_ids(a)?,
+            building: id(bld)?,
+        },
         _ => return None,
     })
 }
@@ -316,6 +323,10 @@ mod tests {
                 building: EntityId(8),
             },
             Command::Ungarrison {
+                building: EntityId(8),
+            },
+            Command::Deposit {
+                units: vec![EntityId(1), EntityId(2)],
                 building: EntityId(8),
             },
         ]
