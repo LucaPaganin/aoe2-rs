@@ -45,6 +45,25 @@ Headless AI-vs-AI match with a per-minute economy report:
 cargo run --release -p realms-sim --example headless -- <seed> <minutes>
 ```
 
+### In the browser
+
+The game also builds for WebAssembly and runs in any modern browser, with no
+server: pushes to `main` publish it on GitHub Pages
+(`.github/workflows/pages.yml`, demo at
+<https://lucapaganin.github.io/aoe2-rs/>). To build and serve it locally:
+
+```sh
+rustup target add wasm32-unknown-unknown
+./web/build.sh                              # output in web/dist
+python3 -m http.server -d web/dist 8000     # open http://localhost:8000
+```
+
+Options go in the URL instead of the command line: `?seed=42&ai=hard`,
+`?seed=42&spectate&speed=3`, `?nofog`, `?zoom=2`, `?look=26,23`, `?mute`.
+F5 saves to the browser's storage and `?load` resumes that save (`?replay`
+plays it back). Network play (`--host`/`--join`) is desktop-only. Click the
+page once to enable sound: browsers start audio only after a user gesture.
+
 ## How to play
 
 | Input | Action |

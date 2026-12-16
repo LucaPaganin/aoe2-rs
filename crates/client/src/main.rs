@@ -5,6 +5,7 @@
 
 mod art;
 mod fx;
+mod platform;
 mod render;
 mod sound;
 
@@ -201,8 +202,8 @@ impl Game {
     /// Writes the game so far as a replay; `--load` resumes it.
     fn save(&mut self) {
         let text = Replay::from_world(&self.world, self.seed).to_text();
-        match std::fs::write(SAVE_FILE, text) {
-            Ok(()) => self.say(format!("Saved to {SAVE_FILE}")),
+        match platform::write_text(SAVE_FILE, &text) {
+            Ok(()) => self.say(format!("Saved to {}", platform::describe_save(SAVE_FILE))),
             Err(e) => self.say(format!("Save failed: {e}")),
         }
     }
@@ -984,7 +985,8 @@ fn window_conf() -> Conf {
 #[macroquad::main(window_conf)]
 async fn main() {
     // Usage: ferrum-realms [seed] [--ai easy|normal|hard] [--spectate] [--fog] [--nofog] [--speed N] [--zoom Z] [--look X Y]
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // In the browser the options come from the page URL (see `platform`).
+    let args = platform::args();
     let seed = args
         .iter()
         .find_map(|a| a.parse().ok())
@@ -997,8 +999,7 @@ async fn main() {
             .cloned()
     };
     let read_replay = |path: &str| {
-        std::fs::read_to_string(path)
-            .ok()
+        platform::read_text(path)
             .and_then(|t| Replay::from_text(&t))
             .unwrap_or_else(|| {
                 eprintln!("cannot read replay {path}");

@@ -39,6 +39,10 @@ crates/client/   realms-client: macroquad window, camera, input, rendering, HUD
   src/render.rs    depth-sorted drawing, unit poses, HUD, minimap
   src/fx.rs        client-only effects: particles, corpses, rubble (derived by
                    watching the world; the sim knows nothing about them)
+  src/platform.rs  desktop vs browser: launch options (CLI or URL query), saves
+                   (files or localStorage)
+web/             browser build: index.html, realms.js (JS side of platform.rs),
+                 build.sh → web/dist; published by .github/workflows/pages.yml
 ```
 
 ## Architectural rules
@@ -72,6 +76,9 @@ crates/client/   realms-client: macroquad window, camera, input, rendering, HUD
   (the match there is exhaustive on purpose). Never let the sim read wall-clock
   time or local state: both peers must compute the same `World::state_hash`.
 - The client is a thin layer: selection, camera, UI state and drawing only.
+- **The client must keep building for `wasm32-unknown-unknown`** (CI checks it).
+  No `std::fs`, `std::env`, threads or sockets outside `platform.rs` and the
+  desktop-only network paths; wall-clock time only via `miniquad::date`.
 - Art is generated in `art.rs`; new entity kinds need a painter there. Keep
   everything in one atlas (single texture) so drawing stays batched. Sprites
   anchor on the entity (buildings: footprint top-left, with an overhang above).
@@ -86,6 +93,8 @@ cargo run --release -p realms-client -- [seed] [--spectate] [--speed N]
 cargo run --release -p realms-client -- 42 --host 7777        # lockstep host
 cargo run --release -p realms-client -- --join 127.0.0.1:7777  # lockstep guest
 cargo run --release -p realms-sim --example headless -- <seed> <minutes>
+./web/build.sh                          # browser build into web/dist (wasm32)
+cargo clippy -p realms-client --target wasm32-unknown-unknown -- -D warnings
 ```
 
 CI (`.github/workflows/ci.yml`) runs fmt check, clippy with `-D warnings` and

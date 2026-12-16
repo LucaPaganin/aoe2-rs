@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ferrum Realms</title>
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #0d0f0d; }
+  canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+  #loading {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: #d8d2bf; font: 20px system-ui, sans-serif; pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<div id="loading">Loading Ferrum Realms…</div>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<script src="mq_js_bundle.js"></script>
+<script src="realms.js"></script>
+<script>
+  document.getElementById("glcanvas").focus();
+  load("ferrum-realms.wasm");
+  // The first frame replaces the message; the game paints over the canvas.
+  requestAnimationFrame(function hide() {
+    if (typeof wasm_exports !== "undefined" && wasm_exports) {
+      document.getElementById("loading").remove();
+    } else {
+      requestAnimationFrame(hide);
+    }
+  });
+</script>
+</body>
+</html>

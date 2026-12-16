@@ -1,0 +1,5 @@
+# quad-snd (macroquad audio) declares its JavaScript imports without a wasm
+# import module; newer rust-lld rejects such undefined symbols unless told to
+# turn them into imports.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=--allow-undefined"]
