@@ -1,6 +1,7 @@
 # Ferrum Realms — art direction and animation pipeline
 
-Status: **proposal, waiting for a decision** (2026-12-16). Nothing in this file
+Status: **proposal, waiting for a decision** (2026-12-16, revised the same day
+for a tight AI-generation budget: see section 4.1 and the tiers in section 8). Nothing in this file
 is built yet. It is meant to be read before any further sprite generation or
 animation work: the point is to choose a method that scales, then prove it on
 one unit before spending anything on the rest.
@@ -201,7 +202,12 @@ later ages), **M** animations per unit (about 8 for a humanoid), **V** = 5 views
 | Upfront effort | Lowest | Medium | Highest |
 | Fits "everything in repo, wasm" | Yes | **Yes** | Awkward |
 
-**Recommendation: B for characters, built for the four humanoids first.** The
+**Recommendation: B for characters, built for the four humanoids first, in
+tiers: tier 0 (cut from existing sheets, 0 requests) first, tier 1 (arm and
+weapon parts, about 9 requests for the prototype) only if tier 0 is not
+enough.** With the budget limit this is clearly the cheapest of the three:
+A needs about 75 to 225 requests, C needs other paid tools, B needs between 0
+and about 55 in total and the first useful result needs none. The
 rider (horse and rider as two linked rigs) and the ram (body plus rolling
 wheels, already half done) come after. Buildings stay static images with
 **state variants and overlays** (section 6), not skeletal.
@@ -209,6 +215,78 @@ wheels, already half done) come after. Buildings stay static images with
 Why not A "just for the walk"? It would spend the generation budget and the
 atlas on a result we then replace. The sheets we already have are not wasted:
 they become the style reference for the part sheets.
+
+### 4.1 Generation budget (constraint: very few AI image requests)
+
+Image generation through the API has already run out of credits once, so the
+plan must be cheap in **requests**, not only in hours. Counting unit: one
+request = one image from the model, including the retries that are normal for
+this pipeline (about 2.5 tries per accepted image, from the ram and archer
+history). Per-image prices and the free chat limits change and were **not
+verified** here; the counts below are what to multiply by the current price.
+
+| Option | Requests (approx.) | Notes |
+|---|---|---|
+| A, 8-frame walk only, one strip per unit and view | 30 strips × 2.5 ≈ 75 | Attack and death on top: about 225 in total. |
+| A, same in grid mode (one image per unit, a row per view) | 6 × 2.5 ≈ 15 per animation, about 45 for walk + attack + death | Cheaper, but rows drift apart (see `sprites.md`). |
+| B tier 0: legs and torso cut from the **existing** sheets | **0** | Procedural cut, no model. See below. |
+| B tier 1, prototype: arm and weapon parts for the Soldier, views E and SE, plus one shared props sheet | about 9 | The prototype that decides the method. |
+| B tier 1, rest of the Soldier (S, NE, N) | about 9 | Only after gate G1. |
+| B tier 1, other humanoids, only where tier 0 is not enough | up to about 38 (15 unit-views × 2.5), likely much less | Decided per unit after looking at tier 0. |
+| C, 3D | about 10 reference images **plus** credits on an image-to-3D service, plus days of manual cleanup | Not cheaper; the cost moves to other tools and to time. |
+| World track (section 6) | **0** | Shadows, terrain, water, sway, props, ambient are all code. Optional: restyle trees, bushes and mines with one grid image per category, about 8 in total. |
+
+**Tier 0 in detail: a rig from art we already paid for.** Every humanoid
+sheet has, per view, a neutral frame (1) and two stepping frames (2 and 4).
+A script (an `import_rig` example next to `import_sheet`) can cut them:
+
+- *Upper body* (head, torso, both arms and the weapon as drawn): from frame 1,
+  cut at the hem line, one number per unit.
+- *Legs*: from frames 2 and 4, split by column into the near and the far leg
+  (hand-tuned once per unit and view). The top of each leg is hidden under the
+  tunic, so no hidden area has to be invented.
+- The game then swings each leg around the hip, bobs the torso and rotates it
+  around the **hips** instead of the feet. Today the whole sprite tilts, feet
+  included, which is the worst part of the rigid look.
+
+What it buys: continuous walk at any speed (legs are interpolated, not
+swapped), planted feet, attacks and gathering that bend at the waist, a clear
+upgrade over the rotated sprite, and zero requests. What it cannot do: the
+arms and the weapon move with the torso, so a sword does not swing on its own.
+That is the reason for tier 1.
+
+**Tier 1, the only generation that is really needed: arm and weapon.** For
+each unit and view the model draws one *exploded* image (the weapon arm
+alone, the shield arm alone, the weapon alone), on magenta, from the existing
+sheet as reference. Hidden torso under the arm is filled by a small
+procedural patch (nearest-colour smear) in the importer; at 26–40 px on screen
+that is invisible. Weapons are rigid and nearly view independent, so **one
+props sheet** (sword, spear, bow, axe, pick, hammer, shield, club) serves
+all units and all views, rotated by the rig.
+
+**How to keep the request count low whatever we choose**
+
+1. Generate in the **free Gemini chat** (the `sheets`/`parts` skill commands
+   in `gemini-skill.md`), not through the API. It costs Luca's time instead of
+   credits. The free daily limits are small and have changed several times, so
+   plan in batches of a few images per day; this is the main reason the plan
+   is gated and incremental.
+2. **Grid mode**: one request per unit with a row per view or per part
+   group, at 1K size; redo a single row only when needed.
+3. The API and the `gen-sprites.yml` workflow stay unused unless Luca says
+   otherwise. Add a guard before they are used again: `gen_sprites.py`
+   prints the number of requests and refuses to send more than `--max-requests`
+   (default 10) without `--yes`; `--dry-run` already lists the requests.
+4. **Reuse by design**: one humanoid skeleton and one animation set for four
+   units; mirrored west views; one props sheet; palette variants for
+   clothing (worker vs peasants, later ages) done by recolouring parts, not by
+   regenerating; death and hit reactions are rig poses (a fall is a rotation
+   and a fade, plus the existing corpse effect), not new art.
+5. **Fewer views if needed**: if the budget is still too tight after G1, draw
+   only S, E and N for rigs and derive SE and NE from E with a horizontal
+   squash. This is a hypothesis to test in the prototype, not a promise.
+6. Keep a **request ledger** in `sprite-status.md` (date, what, how many tries)
+   so the real cost per accepted asset is known after the prototype.
 
 ## 5. What B changes in the code (outline, not a design yet)
 
@@ -308,11 +386,18 @@ see in the browser preview, not only a document.
 **Phase 0: decisions** (this document, no code)
 
 Luca decides: animation method (B recommended), reference zoom, whether the
-world track runs in parallel, and whether the raw art moves out of git.
+world track runs in parallel, and whether the raw art moves out of git. Until
+then: no AI requests at all.
 Output: the style bible in section 3 locked, and a short "what we stop doing"
 list (no more 4-frame sheets, no new unit sheets).
 
 **Phase 1: prototype, one unit** (Soldier, views E and SE)
+
+Do it in two steps, so the first costs nothing: **1a** is tier 0 (legs and
+torso cut from the existing sheets, no requests), **1b** adds the arm and
+weapon parts (about 9 requests, free chat) only if the gate review of 1a says
+the stiff arms are what is missing. The gate below is judged after 1a and
+again after 1b.
 
 Why the Soldier: the style reference, with the hardest props (shield + sword).
 Why E and SE: E is the easy profile view, SE is the worst case for overlap. If
@@ -383,5 +468,8 @@ team colours still visible in a forest and in a fight); wasm frame rate within
 2. **Reference zoom:** keep 1.0 or move the default to 1.5.
 3. **Parallel world track:** start now (recommended: it is low risk and
    independent), or wait for G1.
-4. **Raw art storage:** move `assets/raw/` bulk out of git history (LFS or a
+4. **Request budget:** how many images per week Luca is willing to spend (free
+   chat or paid); the plan above needs 0 for tier 0 and the world track, about 9
+   for the prototype.
+5. **Raw art storage:** move `assets/raw/` bulk out of git history (LFS or a
    release asset), or leave it for now.
