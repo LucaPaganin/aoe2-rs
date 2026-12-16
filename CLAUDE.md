@@ -36,12 +36,17 @@ crates/net/      realms-net: two-player lockstep over TCP (std only), desync has
 crates/client/   realms-client: macroquad window, camera, input, rendering, HUD
   src/art.rs       procedural sprites (CPU painter, supersampled) packed in one
                    atlas; terrain baked to a texture. All art is made in code.
-  src/sheets.rs    external unit sprite sheets (5 views, team recolour); spec
+  src/sheets.rs    external unit sprite sheets (5 views, team recolour) and
+                   building images (BUILDING_SHEETS); spec
                    and image-model prompts in docs/sprites.md, progress in
                    docs/sprite-status.md (update it with every new sheet)
   examples/import_sheet.rs   magenta-keyed raw art → assets/units/*.png
+                   (also cuts a grid of views with --rows, and imports one
+                   building image with --building SIZE)
   src/anim.rs      unit animation state: tick interpolation, gait phase from
                    distance walked, turn smoothing, bob/sway/squash pose
+tools/gen_sprites.py   batch-generates missing sheets with the Gemini API
+                 (docs/sprites.md, "Making several sheets at once")
   src/render.rs    depth-sorted drawing, unit poses, HUD, minimap
   src/fx.rs        client-only effects: particles, corpses, rubble (derived by
                    watching the world; the sim knows nothing about them)

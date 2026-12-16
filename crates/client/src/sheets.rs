@@ -7,7 +7,7 @@
 //! (`include_bytes!`) so the browser build needs no file access.
 
 use macroquad::prelude::*;
-use realms_sim::UnitKind;
+use realms_sim::{BuildingKind, UnitKind};
 
 use crate::art::{player_rgb, C};
 
@@ -77,16 +77,58 @@ pub const SHEETS: &[(UnitKind, View, &[u8])] = &[
         View::S,
         include_bytes!("../../../assets/units/worker_s.png"),
     ),
+    (
+        UnitKind::Worker,
+        View::SE,
+        include_bytes!("../../../assets/units/worker_se.png"),
+    ),
+    (
+        UnitKind::Worker,
+        View::E,
+        include_bytes!("../../../assets/units/worker_e.png"),
+    ),
+    (
+        UnitKind::Worker,
+        View::NE,
+        include_bytes!("../../../assets/units/worker_ne.png"),
+    ),
+    (
+        UnitKind::Worker,
+        View::N,
+        include_bytes!("../../../assets/units/worker_n.png"),
+    ),
+    (
+        UnitKind::Archer,
+        View::S,
+        include_bytes!("../../../assets/units/archer_s.png"),
+    ),
+    (
+        UnitKind::Archer,
+        View::E,
+        include_bytes!("../../../assets/units/archer_e.png"),
+    ),
+    (
+        UnitKind::Archer,
+        View::NE,
+        include_bytes!("../../../assets/units/archer_ne.png"),
+    ),
+    (
+        UnitKind::Archer,
+        View::N,
+        include_bytes!("../../../assets/units/archer_n.png"),
+    ),
 ];
 
-/// Frames of a decoded sheet, recoloured for one player, as RGBA8 at the
-/// atlas resolution (`art::PPU`), each `CELL / 2` px square.
-pub fn frames(png: &[u8], player: u8) -> Vec<Vec<u8>> {
+/// Every building image that exists (one per kind, no views, imported with
+/// `import_sheet --building SIZE`). The painter in `art.rs` is used for the
+/// kinds not listed. Add a line when one is imported.
+pub const BUILDING_SHEETS: &[(BuildingKind, &[u8])] = &[];
+
+/// Decodes a PNG and recolours its team blue for one player.
+fn decode(png: &[u8], player: u8) -> (usize, usize, Vec<C>) {
     let img = Image::from_file_with_format(png, Some(ImageFormat::Png)).expect("bad sprite sheet");
-    let (w, h) = (img.width as usize, img.height as usize);
-    assert_eq!(h, CELL, "sheet height must be {CELL}");
     let team = player_rgb(player);
-    let px: Vec<C> = img
+    let px = img
         .get_image_data()
         .iter()
         .map(|p| {
@@ -99,33 +141,72 @@ pub fn frames(png: &[u8], player: u8) -> Vec<Vec<u8>> {
             recolor(c, team)
         })
         .collect();
-    let half = CELL / 2;
-    (0..w / CELL)
-        .map(|f| {
-            let mut out = vec![0u8; half * half * 4];
-            for y in 0..half {
-                for x in 0..half {
-                    // 2x2 box filter with premultiplied alpha.
-                    let mut acc = [0.0f32; 4];
-                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                        let p = px[(y * 2 + dy) * w + f * CELL + x * 2 + dx];
-                        for i in 0..3 {
-                            acc[i] += p[i] * p[3];
-                        }
-                        acc[3] += p[3];
-                    }
-                    let o = (y * half + x) * 4;
-                    if acc[3] > 0.0 {
-                        for i in 0..3 {
-                            out[o + i] = ((acc[i] / acc[3]).clamp(0.0, 1.0) * 255.0).round() as u8;
-                        }
-                    }
-                    out[o + 3] = (acc[3] / 4.0 * 255.0).round() as u8;
+    (img.width as usize, img.height as usize, px)
+}
+
+/// Halves the `cw`×`h` block of `px` (row length `w`) starting at column `x0`
+/// to RGBA8 at the atlas resolution, with a 2x2 box filter on premultiplied alpha.
+fn halve(px: &[C], w: usize, x0: usize, cw: usize, h: usize) -> Vec<u8> {
+    let (hw, hh) = (cw / 2, h / 2);
+    let mut out = vec![0u8; hw * hh * 4];
+    for y in 0..hh {
+        for x in 0..hw {
+            let mut acc = [0.0f32; 4];
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let p = px[(y * 2 + dy) * w + x0 + x * 2 + dx];
+                for i in 0..3 {
+                    acc[i] += p[i] * p[3];
+                }
+                acc[3] += p[3];
+            }
+            let o = (y * hw + x) * 4;
+            if acc[3] > 0.0 {
+                for i in 0..3 {
+                    out[o + i] = ((acc[i] / acc[3]).clamp(0.0, 1.0) * 255.0).round() as u8;
                 }
             }
-            out
-        })
+            out[o + 3] = (acc[3] / 4.0 * 255.0).round() as u8;
+        }
+    }
+    out
+}
+
+/// Frames of a decoded sheet, recoloured for one player, as RGBA8 at the
+/// atlas resolution (`art::PPU`), each `CELL / 2` px square.
+pub fn frames(png: &[u8], player: u8) -> Vec<Vec<u8>> {
+    let (w, h, px) = decode(png, player);
+    assert_eq!(h, CELL, "sheet height must be {CELL}");
+    (0..w / CELL)
+        .map(|f| halve(&px, w, f * CELL, CELL, h))
         .collect()
+}
+
+/// A decoded building image: RGBA8 at the atlas resolution plus its size in
+/// pixels and its overhang (tiles above the footprint) for a `size`-tile building.
+pub struct BuildingImage {
+    pub w: usize,
+    pub h: usize,
+    pub px: Vec<u8>,
+    pub overhang: f32,
+}
+
+/// Decodes a building image made by `import_sheet --building SIZE`,
+/// recoloured for one player. The image is `size * SHEET_PPU` px wide and
+/// taller than that by the overhang.
+pub fn building(png: &[u8], player: u8, size: i32) -> BuildingImage {
+    let (w, h, px) = decode(png, player);
+    assert_eq!(
+        w as f32,
+        size as f32 * SHEET_PPU,
+        "building image must be {size} tiles wide"
+    );
+    assert!(h % 2 == 0 && h >= w, "bad building image height {h}");
+    BuildingImage {
+        w: w / 2,
+        h: h / 2,
+        px: halve(&px, w, 0, w, h),
+        overhang: h as f32 / SHEET_PPU - size as f32,
+    }
 }
 
 fn rgb_to_hsv(c: C) -> (f32, f32, f32) {
@@ -216,6 +297,15 @@ mod tests {
         let blue = [0.24, 0.45, 0.85, 1.0];
         let out = recolor(blue, red);
         assert!(out[0] > out[2], "blue should turn red: {out:?}");
+    }
+
+    #[test]
+    fn building_sheets_decode() {
+        for &(kind, png) in BUILDING_SHEETS {
+            let b = building(png, 1, kind.stats().size);
+            assert!(b.px.chunks(4).any(|p| p[3] > 200));
+            assert_eq!(b.px.len(), b.w * b.h * 4);
+        }
     }
 
     #[test]

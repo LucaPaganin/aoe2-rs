@@ -7,13 +7,14 @@ prompts: [`sprites.md`](sprites.md).
 Legend: ✅ in the game (`assets/units/`, listed in `client/src/sheets.rs`) ·
 🎨 raw art ready in `assets/raw/`, not imported yet · ⬜ to generate.
 West views (SW, W, NW) are mirrors and are never generated.
+`tools/gen_sprites.py` reads this table to find what to generate and updates it.
 
 | Unit    | S  | SE | E  | NE | N  | Notes |
 |---------|----|----|----|----|----|-------|
 | Soldier | ✅ | ✅ | ✅ | ✅ | ✅ | Front sheet is the style reference for every unit. |
-| Worker  | ✅ | ⬜ | ⬜ | ⬜ | ⬜ | Tunic is a lighter blue than the soldier's; the recolour still catches it. |
+| Worker  | ✅ | ✅ | ✅ | ✅ | ✅ | Second version (brown trousers, rolled sleeves); replaced the first S/SE/E. |
 | Pikeman | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | |
-| Archer  | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | |
+| Archer  | ✅ | ⬜ | ✅ | ✅ | ✅ | SE missing (the grid row was a second front view). NE is almost the same as N: regenerate it. |
 | Rider   | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | Wider than a foot unit: needs a bigger import cell. |
 | Ram     | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | Wider than a foot unit: needs a bigger import cell; wheels roll instead of steps. |
 
@@ -23,7 +24,9 @@ then SE, E, NE, N from that S sheet.
 ## Buildings
 
 One image per building, no views (see "Buildings" in `sprites.md`). Sketches
-in `assets/sketches/building_*.png`. The game cannot load them yet.
+in `assets/sketches/building_*.png`. The game loads them from `BUILDING_SHEETS`
+in `client/src/sheets.rs` (kinds without an image keep their painter). Import
+with `import_sheet --building SIZE`, see `sprites.md`.
 
 | Building       | Image | Notes |
 |----------------|-------|-------|
