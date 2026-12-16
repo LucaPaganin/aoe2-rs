@@ -182,11 +182,25 @@ def render_building(m, name, srcdir_of, cache, samples, out, report):
     img = im.crop((int(round(c0)), int(round(r_bot - h_final * SS)), int(round(c1)), int(round(r_bot))))
     img = img.resize((w_final, h_final), Image.LANCZOS)
     img = pack.outline(img.resize((w_final * 2, h_final * 2), Image.LANCZOS)).resize((w_final, h_final), Image.LANCZOS) if spec.get("outline", False) else img
+    # Ground contact: the client draws the image with its bottom edge on the
+    # footprint's south edge (and the contact shadow there). A model smaller than
+    # its footprint leaves empty rows at the bottom, and the building then floats
+    # above its shadow; cut those rows off (keeping the image at least as tall as
+    # it is wide, and an even number of rows).
+    alpha = img.getchannel("A").point(lambda v: 255 if v > 15 else 0)
+    last = alpha.getbbox()[3]  # one past the lowest opaque row
+    h_full = h_final
+    trim = max(0, (h_final - last - 3) // 2 * 2)
+    trim = min(trim, h_final - w_final)
+    if trim:
+        img = img.crop((0, 0, w_final, h_final - trim))
+        print(f"  {name}: cut {trim}px of empty rows below the walls so it stands on its footprint edge")
+        h_final -= trim
     os.makedirs(out, exist_ok=True)
     img.save(os.path.join(out, f"building_{name}.png"))
     if hub is not None:  # where a client-drawn part (the mill's sails) is centred
         col = (W / 2 + hub.x * p - c0) / SS
-        row = (sh / 2 - (hub.y + hub.z / math.tan(e)) * p - (r_bot - h_final * SS)) / SS
+        row = (sh / 2 - (hub.y + hub.z / math.tan(e)) * p - (r_bot - h_full * SS)) / SS
         print(f"  hub of {name} in tiles from the sprite's top-left: ({col / PPT:.2f}, {row / PPT:.2f})")
     print(f"  {name}: {w_final}x{h_final}, overhang {(h_final - w_final) / PPT:.2f} tiles, {tile_m:.2f} m/tile")
     if report:

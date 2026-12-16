@@ -58,7 +58,7 @@ def render_piece(spec, piece, srcdir_of, m, samples, tmp):
     k = im.width / cell  # supersampling factor of the renderer
     w, h = (int(round(v * PPT / 2)) * 2 for v in spec["size"])  # even, the client halves them
     ax, ay = spec["anchor"]
-    foot = cell * 37 / 40
+    foot = S.FOOT_ROW  # the same planted row setup_render aimed the camera at
     x0 = cell / 2 - ax * PPT
     y0 = foot - ay * PPT
     im = im.crop((round(x0 * k), round(y0 * k), round((x0 + w) * k), round((y0 + h) * k)))

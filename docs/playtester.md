@@ -67,6 +67,17 @@ wall-clock effects (frame pacing), and a regression diff is meaningful.
 | `walk`    | units walking a fixed route, camera still, video at full rate       | gait, foot sliding, turn flicker, rigid poses | 2 |
 | `fight`   | two small squads in contact, video                                  | attack/death animation exists, hit feedback | 3 (needs art phase 2) |
 
+### Ground contact (assets, no screenshot needed)
+
+`analyze.py` compares the lowest opaque row of every unit, resource node and
+building image with the row the client plants on the ground (unit foot row,
+`node_anchor`, bottom edge for buildings). More than 0.10 tiles above (floating)
+or 0.25 below (sinking) is a **warn** in area `ground`. It found the first
+version of the 3D trees, berries and ore floating (the node crop used the wrong
+foot row) and buildings that stand 0.2 to 0.7 tiles above their footprint edge.
+The contact shadow position lives in `render.rs` (node arm of the shadow loop):
+keep it on the planted row, a shadow lower than the base also reads as floating.
+
 ## Metrics and thresholds
 
 Thresholds are starting values, to be calibrated on the first real runs and

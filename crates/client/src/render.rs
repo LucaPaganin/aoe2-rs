@@ -363,15 +363,23 @@ fn draw_entities(game: &Game) -> usize {
                     );
                 }
             }
-            EntityKind::Node(_) => {
-                let p = cam.to_screen(WPos::new(e.pos.x + 0.08, e.pos.y + 0.32));
+            EntityKind::Node(k) => {
+                // The 3D node images plant their base on the entity position,
+                // so the contact shadow sits right there (not below it: a
+                // shadow that is lower than the base makes the object float).
+                let (dy, rx, ry) = match k {
+                    NodeKind::Tree => (0.03, 0.30, 0.10),
+                    NodeKind::Berries => (0.05, 0.34, 0.12),
+                    NodeKind::GoldMine | NodeKind::StoneMine => (0.10, 0.50, 0.17),
+                };
+                let p = cam.to_screen(WPos::new(e.pos.x, e.pos.y + dy));
                 draw_ellipse(
                     p.x,
                     p.y,
-                    t * 0.42,
-                    t * 0.15,
+                    t * rx,
+                    t * ry,
                     0.0,
-                    Color::new(0.0, 0.0, 0.0, 0.22),
+                    Color::new(0.0, 0.0, 0.0, 0.28),
                 );
             }
             _ => {}

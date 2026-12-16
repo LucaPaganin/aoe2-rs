@@ -212,6 +212,65 @@ def analyze_assets(assets, ppu, add):
     return {"units": rows, "poses": pose_rows, "buildings": brows}
 
 
+def analyze_ground(assets, ppu, add):
+    """Ground contact, from the shipped images: where the lowest opaque row of
+    each object sits against the row the client plants on the ground (the
+    entity position, where the contact shadow is drawn). Catches objects that
+    float above their shadow or sink into the ground.
+      units      foot row of the cell (sheets.rs foot_y)
+      nodes      the anchor of sheets.rs node_anchor
+      buildings  the bottom edge of the image (the footprint's south edge)"""
+    src = (ROOT / "crates/client/src/sheets.rs").read_text()
+    anchors = {}
+    body = src[src.index("pub fn node_anchor"):]
+    body = body[:body.index("\n}\n")]
+    for kind, name in (("Tree", "tree"), ("Berries", "berries"), ("GoldMine", "gold"), ("StoneMine", "stone")):
+        m = re.search(rf"NodeKind::{kind}\b[^=(]*=> \(([\d.]+), ([\d.]+)\)", body)
+        if m:
+            anchors[name] = float(m.group(2))
+    nodes_dir = assets.parent / "nodes"
+    bad = 0
+
+    def lowest(a):
+        rows = np.nonzero((a[..., 3] > 15).any(axis=1))[0]
+        return int(rows[-1]) + 1 if len(rows) else None
+
+    def check(label, low, plant, lo, hi):
+        nonlocal bad
+        if low is None:
+            return
+        d = (low - plant) / ppu
+        if d < -lo or d > hi:
+            bad += 1
+            kind = "floats above the ground" if d < 0 else "sinks below the ground"
+            add("warn", "ground", f"{label}: lowest opaque row is {abs(d):.2f} tiles {'above' if d < 0 else 'below'} the planted row: {kind}")
+
+    if nodes_dir.is_dir():
+        for f in sorted(nodes_dir.glob("*.png")):
+            name = f.stem.split("_")[0]
+            if name in anchors:
+                check(f"node {f.stem}", lowest(np.asarray(Image.open(f).convert("RGBA"))), anchors[name] * ppu, 0.10, 0.25)
+    for f in sorted(assets.glob("building_*.png")):
+        if "scaffold" in f.name:
+            continue
+        a = np.asarray(Image.open(f).convert("RGBA"))
+        check(f"building {f.stem.replace('building_', '')}", lowest(a), a.shape[0], 0.10, 0.02)
+    for f in sorted(assets.glob("*_*.png")):
+        if f.name.startswith("building_") or "_" not in f.stem:
+            continue
+        kind, view = f.stem.rsplit("_", 1)
+        if view not in ("n", "ne", "e", "se", "s"):
+            continue
+        a = np.asarray(Image.open(f).convert("RGBA"))
+        cell = a.shape[0]
+        plant = cell * (0.8 if cell > 160 else 37 / 40)
+        lows = sorted(l for l in (lowest(a[:, i * cell:(i + 1) * cell]) for i in range(a.shape[1] // cell)) if l)
+        if lows:
+            check(f"unit {f.stem}", lows[len(lows) // 2], plant, 0.12, 0.30)
+    if not bad:
+        add("ok", "ground", "ground contact: every unit, resource and building rests on its planted row")
+
+
 def contact_sheet(files, out_path, cols=2, size=(640, 360)):
     ims = [Image.open(f).convert("RGB").resize(size, Image.LANCZOS) for f in files]
     rows = (len(ims) + cols - 1) // cols
@@ -378,6 +437,7 @@ def main():
     art = None
     if assets_dir.is_dir() and consts.get("sheet_ppu"):
         art = analyze_assets(assets_dir, consts["sheet_ppu"], add)
+        analyze_ground(assets_dir, consts["sheet_ppu"], add)
         add("info", "sprites", f"art checked in {assets_dir}: {len(art['units'])} unit views, {len(art['buildings'])} building images")
 
     # --- screenshots -----------------------------------------------------
