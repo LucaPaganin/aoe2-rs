@@ -21,8 +21,13 @@
         return [decoder.decode(bytes.subarray(0, nul)), decoder.decode(bytes.subarray(nul + 1))];
     }
 
+    // Pull request previews live under /pr-N/ on the same origin as the main
+    // demo; give each its own saves so a preview never reads another build's.
+    var scope = (window.location.pathname.match(/\/(pr-\d+)\//) || [])[1];
+    var storagePrefix = scope ? "ferrum-realms@" + scope + "/" : "ferrum-realms/";
+
     function storageKey(name) {
-        return "ferrum-realms/" + name;
+        return storagePrefix + name;
     }
 
     miniquad_add_plugin({
