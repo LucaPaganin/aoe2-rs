@@ -55,6 +55,8 @@ pub fn cycle_len(kind: UnitKind) -> f32 {
         UnitKind::Rider => 1.3,
         // 4 frames = a quarter turn of the wheels (`recipes.py::build_ram`).
         UnitKind::Ram => 0.33,
+        // Measured on the mocap walk (`tools/blender/villager.py` report): 0.58 tiles.
+        UnitKind::Worker => 0.6,
         _ => 0.75,
     }
 }

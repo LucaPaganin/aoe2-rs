@@ -329,6 +329,8 @@ pub enum WorkKind {
     Forage,
     Farm,
     Build,
+    /// Walking with a bundle of logs (4 frames like the walk sheet, same phase).
+    Carry,
 }
 
 /// Work strips (`tools/blender`, `[unit.*.actions.*]`): kind, work, view.
@@ -483,6 +485,36 @@ pub const WORK_SHEETS: &[(UnitKind, WorkKind, View, &[u8])] = &[
         WorkKind::Build,
         View::N,
         include_bytes!("../../../assets/units/worker_build_n.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Carry,
+        View::S,
+        include_bytes!("../../../assets/units/worker_carry_s.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Carry,
+        View::SE,
+        include_bytes!("../../../assets/units/worker_carry_se.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Carry,
+        View::E,
+        include_bytes!("../../../assets/units/worker_carry_e.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Carry,
+        View::NE,
+        include_bytes!("../../../assets/units/worker_carry_ne.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::Carry,
+        View::N,
+        include_bytes!("../../../assets/units/worker_carry_n.png"),
     ),
 ];
 

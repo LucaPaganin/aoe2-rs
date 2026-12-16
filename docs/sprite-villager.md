@@ -45,6 +45,14 @@ carry 8 / chop 8 frames. `report.txt` has the checks (team pixels, leakage, grou
 - Axe grip is derived from the knuckle line of the right hand (`AXE` sign/roll).
 - Game zoom 1 shows a 160 px cell at 1/4 size (TILE 32 = 128/4), zoom 2 at 1/2.
 
+## In the game (PR)
+
+`villager_sheet.py --export` writes the strips into `assets/units/`: `worker_<view>` (walk, 4
+frames starting on the passing pose), `worker_chop_<view>` and `worker_mine_<view>` (8 frames,
+mining reuses the chop clip with a pickaxe), `worker_carry_<view>` (4 frames, logs in the arms,
+used for a wood-carrying unit). Client: `WorkKind::Carry`, `Art::carry_frame`, worker
+`cycle_len` 0.6 tiles (measured). Build/forage/farm strips are still the old PR #17 model.
+
 ## Open
 
 Wire into the client (new rows: carry, chop), more variety (female mannequin exists in

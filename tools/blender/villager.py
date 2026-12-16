@@ -36,11 +36,14 @@ CELL, SS, ELEV, FOOT_ROW = 160, 2, 25, 148
 FIG_PX, FIG_M = 104, 1.8  # a standing villager is 104 px tall in a 160 px cell
 DIRS = {"s": 0, "se": 45, "e": 90, "ne": 135, "n": 180, "nw": 225, "w": 270, "sw": 315}
 # animation -> (source action, frames to sample)
+# The game's walk sheets hold 4 poses: 0 and 2 are the passing poses (feet together),
+# 1 and 3 the contact poses (`anim.rs`), so walking clips start at the passing pose.
 ANIMS = {
-    "idle": ("Rig|Rig|Idle_Loop", 4),
-    "walk": ("Rig|Rig|Walk_Formal_Loop", 8),
-    "carry": ("Walk_Carry_Loop", 8),
-    "chop": ("TreeChopping_Loop", 8),
+    "idle": ("Rig|Rig|Idle_Loop", 4, False),
+    "walk": ("Rig|Rig|Walk_Formal_Loop", 4, True),
+    "carry": ("Walk_Carry_Loop", 4, True),
+    "chop": ("TreeChopping_Loop", 8, False),
+    "mine": ("TreeChopping_Loop", 8, False),  # same overhead swing, pickaxe in hand
 }
 
 # Palette (sRGB). Tunic is the team part (the game recolours the blue band).
@@ -52,14 +55,15 @@ BOOT = (0.22, 0.15, 0.10)
 BELT = (0.30, 0.19, 0.10)
 STRAW = (0.86, 0.72, 0.38)
 WOOD = (0.58, 0.38, 0.19)
-STEEL = (0.68, 0.70, 0.74)
+STEEL = (0.74, 0.77, 0.82)
 EDGE = (0.88, 0.90, 0.94)
 BARK = (0.42, 0.28, 0.15)
 CUT = (0.82, 0.64, 0.40)
 
 # Axe grip, tuned by eye on the chop clip (sign flips head side, roll turns the blade).
 POSTURE = {"deg": -12.0}  # extra backward bend of the spine for idle/walk (the clips are hunched)
-AXE = {"sign": 1.0, "roll": 0.0, "grip_along": 0.08}
+AXE = {"sign": 1.0, "roll": 0.0, "grip_along": 0.10, "scale": 1.35}
+HAT_FOLLOW = 0.3  # how much of the head tilt the hat follows (1 = glued to the skull)
 
 
 def fetch():
@@ -278,16 +282,31 @@ def make_axe():
 
 
 def make_bundle():
-    """Six short logs (2 layers of 3) lying along X; positioned each frame."""
+    """Five logs (3 + 2) lying front-to-back, so the round cut ends show from the
+    front. Local frame: X = from the right hand to the left hand, Y = back."""
     parts = []
-    r, L = 0.075, 0.42
+    r, L, cy = 0.075, 0.50, -0.07
+    tones = [BARK, (0.55, 0.37, 0.20), (0.34, 0.22, 0.12), (0.50, 0.33, 0.18), (0.40, 0.27, 0.15)]
     for k in range(3):
-        parts += cyl(((k - 1) * 2 * r * 0.98, 0, -r * 0.9), (1, 0, 0), r, L, segs=8)
+        parts += cyl(((k - 1) * 2 * r * 0.98, cy, -r * 0.8), (0, 1, 0), r, L, segs=8, side=tones[k])
     for k in range(2):
-        parts += cyl(((k - 0.5) * 2 * r * 0.98, 0, r * 0.9), (1, 0, 0), r, L, segs=8)
-    # a rope band
-    parts += cyl((0, 0, 0.0), (1, 0, 0), r * 2.1, 0.05, segs=10, side=BELT, cap=BELT)
+        parts += cyl(((k - 0.5) * 2 * r * 0.98, cy, r * 1.05), (0, 1, 0), r, L, segs=8, side=tones[3 + k])
     return mesh_from("bundle", parts)
+
+
+def make_pick():
+    """Pickaxe in the same local frame as the hatchet: a pointed double bar."""
+    handle = cyl((0, 0, 0.27), (0, 0, 1), 0.024, 0.74, segs=8, side=WOOD, cap=WOOD)
+    zc = 0.60
+    prof = [(-0.30, zc), (-0.10, zc + 0.045), (0.10, zc + 0.045), (0.30, zc), (0.10, zc - 0.040), (-0.10, zc - 0.040)]
+    ty = [0.004, 0.022, 0.022, 0.004, 0.022, 0.022]
+    v = [(z, ty[i], x) for i, (z, x) in enumerate(prof)] + [(z, -ty[i], x) for i, (z, x) in enumerate(prof)]
+    n = len(prof)
+    faces = [list(range(n)), list(range(2 * n - 1, n - 1, -1))]
+    for i in range(n):
+        j = (i + 1) % n
+        faces.append([i, n + i, n + j, j])
+    return mesh_from("pick", handle + [(v, faces, STEEL, False)])
 
 
 # ------------------------------------------------------------ style + render
@@ -415,7 +434,9 @@ def main(argv):
     hx = sum(v.co.x for v in body.data.vertices if v.co.z > htop - 0.1) / max(1, sum(1 for v in body.data.vertices if v.co.z > htop - 0.1))
     arm.rotation_mode = "XYZ"
     hat, belt, axe, bundle = make_hat(htop, hy, hx), make_belt(arm, body), make_axe(), make_bundle()
-    objs = [body, hat, belt, axe, bundle]
+    hat_pivot = Vector((hx, hy, htop - 0.05))
+    pick = make_pick()
+    objs = [body, hat, belt, axe, bundle, pick]
     toon, mask = make_materials(objs)
     sc = setup_scene(samples)
     bones = arm.data.bones
@@ -435,21 +456,24 @@ def main(argv):
     xax = r @ xax
     yax = zax.cross(xax)
     rot = Matrix((xax, yax, zax)).transposed().to_4x4()
-    axe_rest = Matrix.Translation(grip) @ rot @ Matrix.Translation((0, 0, -AXE["grip_along"]))
+    axe_rest = Matrix.Translation(grip) @ rot @ Matrix.Scale(AXE["scale"], 4) @ Matrix.Translation((0, 0, -AXE["grip_along"]))
     axe_off = rest_offset("hand_r", axe_rest)
 
     def pb_world(name):
         return arm.matrix_world @ arm.pose.bones[name].matrix
 
     def place(anim):
-        for o in (hat, belt, axe, bundle):
+        for o in (hat, belt, axe, bundle, pick):
             o.hide_render = True
         hat.hide_render = belt.hide_render = False
-        hat.matrix_world = pb_world("Head") @ head_off
+        full = pb_world("Head") @ head_off
+        q = arm.matrix_world.to_quaternion().slerp(full.to_quaternion(), HAT_FOLLOW)
+        hat.matrix_world = Matrix.Translation(full @ hat_pivot) @ q.to_matrix().to_4x4() @ Matrix.Translation(-hat_pivot)
         belt.matrix_world = pb_world("pelvis") @ belt_off
-        if anim == "chop":
-            axe.hide_render = False
-            axe.matrix_world = pb_world("hand_r") @ axe_off
+        if anim in ("chop", "mine"):
+            tool = axe if anim == "chop" else pick
+            tool.hide_render = False
+            tool.matrix_world = pb_world("hand_r") @ axe_off
         if anim == "carry":
             bundle.hide_render = False
             R, L = arm.pose.bones["hand_r"].head, arm.pose.bones["hand_l"].head
@@ -463,13 +487,30 @@ def main(argv):
     os.makedirs(out, exist_ok=True)
     report = []
     for anim in anims:
-        aname, nfr = ANIMS[anim]
+        aname, nfr, aligned = ANIMS[anim]
         act = bpy.data.actions[aname]
         arm.animation_data.action = act
         if act.slots:
             arm.animation_data.action_slot = act.slots[0]
         f0, f1 = act.frame_range
         span = f1 - f0
+        if aligned:
+            # start on the passing pose: feet closest together along the walking axis
+            def sep(f):
+                sc.frame_set(int(f), subframe=f - int(f))
+                bpy.context.view_layer.update()
+                pbs = arm.pose.bones
+                return abs(pbs["foot_l"].head.y - pbs["foot_r"].head.y)
+
+            fs = [f0 + span * i / 48 for i in range(24)]
+            f0 = min(fs, key=sep)
+            ys = []
+            for i in range(48):
+                sc.frame_set(int(f0 + span * i / 48), subframe=(f0 + span * i / 48) % 1)
+                bpy.context.view_layer.update()
+                ys.append(arm.pose.bones["foot_l"].head.y)
+            stride_m = max(ys) - min(ys)
+            report.append(f"{anim}: starts at frame {f0:.1f}, cycle travel {2 * stride_m:.2f} m = {2 * stride_m * 0.451:.2f} tiles")
         for d in dirs:
             arm.rotation_euler = Euler((0, 0, math.radians(DIRS[d])))
             for i in range(nfr):

@@ -670,6 +670,15 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
     if let Some((s, f)) = work_sheet {
         (sprite, flip) = (s, f);
     }
+    // Logs in the arms (drawn in the sprite): a wood-carrying unit that is not
+    // working swaps its walk frame for the carry strip.
+    let carrying_logs =
+        work_sheet.is_none() && matches!(e.carrying, Some((ResourceKind::Wood, a)) if a > 0.5);
+    if carrying_logs {
+        if let Some((s, f)) = game.art.carry_frame(k, owner, anim.dir8, anim.frame()) {
+            (sprite, flip) = (s, f);
+        }
+    }
     let (mut lean, mut lunge) = (0.0f32, 0.0f32);
     if attacking && e.cooldown > 0.0 {
         let phase = (e.cooldown / k.stats().cooldown).clamp(0.0, 1.0);
@@ -717,7 +726,8 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
     draw_sprite_xf(game, sprite, anchor, tint, flip, rot, (pose.sx, pose.sy));
 
     if let Some((res, amount)) = e.carrying {
-        if amount > 0.5 {
+        let logs_drawn = carrying_logs && game.art.carry_frame(k, owner, 0, 0).is_some();
+        if amount > 0.5 && !logs_drawn {
             let t = game.cam.tile_px();
             let p = game
                 .cam
