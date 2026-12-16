@@ -16,6 +16,9 @@ names and look.
 
 Design decisions and the roadmap live in [`docs/design.md`](docs/design.md).
 Read it before adding features and update it when a decision changes.
+Art and animation direction (style bible, animation method, atlas budgets,
+phased plan with gates): [`docs/art-direction.md`](docs/art-direction.md). Read
+it before generating more sprites or touching `anim.rs`/`art.rs`.
 
 ## Layout
 

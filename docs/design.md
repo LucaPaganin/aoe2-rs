@@ -131,7 +131,8 @@ and targets enemies it has seen (or the mirrored corner when it has seen none).
 
 ## Open questions
 
-- Isometric view or stay top-down 3/4?
+- Isometric view or stay top-down 3/4? ([`art-direction.md`](art-direction.md) proposes staying top-down 3/4.)
+- How to animate units fluidly (more AI frames, 2D cutout rigs, or 3D renders) and how to make the world less basic: proposal with phases and acceptance gates in [`art-direction.md`](art-direction.md), awaiting a decision.
 
 ## Resolved questions
 
