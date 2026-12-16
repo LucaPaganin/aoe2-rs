@@ -43,6 +43,8 @@ crates/client/   realms-client: macroquad window, camera, input, rendering, HUD
   examples/import_sheet.rs   magenta-keyed raw art → assets/units/*.png
                    (also cuts a grid of views with --rows, and imports one
                    building image with --building SIZE)
+  src/anim.rs      unit animation state: tick interpolation, gait phase from
+                   distance walked, turn smoothing, bob/sway/squash pose
 tools/gen_sprites.py   batch-generates missing sheets with the Gemini API
                  (docs/sprites.md, "Making several sheets at once")
   src/render.rs    depth-sorted drawing, unit poses, HUD, minimap
