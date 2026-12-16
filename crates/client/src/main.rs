@@ -983,7 +983,7 @@ fn window_conf() -> Conf {
 
 #[macroquad::main(window_conf)]
 async fn main() {
-    // Usage: ferrum-realms [seed] [--ai easy|normal|hard] [--spectate] [--fog] [--nofog] [--speed N] [--zoom Z]
+    // Usage: ferrum-realms [seed] [--ai easy|normal|hard] [--spectate] [--fog] [--nofog] [--speed N] [--zoom Z] [--look X Y]
     let args: Vec<String> = std::env::args().skip(1).collect();
     let seed = args
         .iter()
@@ -1048,7 +1048,7 @@ async fn main() {
         let rp = read_replay(&path);
         let mut world = rp.play_to(rp.ticks);
         world.log = Some(rp.entries.clone());
-        let mut g = Game::from_world(world, rp.seed, 0, false);
+        let mut g = Game::from_world(world, rp.seed, 0, spectate);
         g.ai = Some(AiController::new(1));
         g
     } else if let Some(path) = value("--replay") {
@@ -1085,6 +1085,13 @@ async fn main() {
         game.cam.zoom = z.clamp(0.4, 2.5);
         if let Some(home) = mapgen::home_of(&game.world, game.me) {
             game.cam.center_on(home);
+        }
+    }
+    // `--look X Y`: centre the camera on a tile (handy for demos and captures).
+    if let Some(i) = args.iter().position(|a| a == "--look") {
+        let coord = |k: usize| args.get(i + k).and_then(|s| s.parse::<f32>().ok());
+        if let (Some(x), Some(y)) = (coord(1), coord(2)) {
+            game.cam.center_on(WPos::new(x, y));
         }
     }
     if !args.iter().any(|a| a == "--mute") {

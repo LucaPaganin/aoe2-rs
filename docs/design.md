@@ -127,9 +127,17 @@ and targets enemies it has seen (or the mirrored corner when it has seen none).
 
 ## Open questions
 
-- Which features from the earlier planning chat take priority?
-- Keep procedural art or move to hand-made/commissioned sprites later?
 - Isometric view or stay top-down 3/4?
+
+## Resolved questions
+
+- **Architecture: hexagonal (ports and adapters), not a hex tile grid.** The
+  core is `realms-sim`; its inbound port is `World::issue(Command)` +
+  `World::step()`, driven by adapters (client input, AI, replay player,
+  lockstep session). Tiles stay square.
+- **Art:** v0.1.0 ships the procedural art. Generated sprites (AI image tools)
+  are explored on a separate branch and must keep the single-atlas rule and
+  the originality rule (no prompts naming existing games).
 
 ## AI difficulty and defence (decision log)
 

@@ -5,8 +5,11 @@ historical RTS games: gather resources, grow an economy, raise an army and
 destroy your rival. All code, data and art are original: every sprite is
 painted procedurally in code at startup, so there are no external assets.
 
-This is the **simplified first version**: one 1v1 skirmish against an AI on a
-procedurally generated map.
+This is the **first release (v0.1.0)**: a 1v1 skirmish against an AI on a
+procedurally generated map, with three ages, 15 technologies, walls and
+towers, save/replay and two-player network play.
+
+![Two AI armies clash at a base (AI vs AI, recorded in game)](docs/media/gameplay.gif)
 
 ![screenshot](docs/screenshot.png)
 ![overview](docs/screenshot-overview.png)
@@ -30,6 +33,7 @@ Resume a save, watch a recorded game, or play over the network:
 
 ```sh
 cargo run --release -p realms-client -- --load ferrum-save.txt
+cargo run --release -p realms-client -- --load ferrum-save.txt --spectate --look 26 23  # AI vs AI from a save, camera on tile 26,23
 cargo run --release -p realms-client -- --replay ferrum-save.txt
 cargo run --release -p realms-client -- 42 --host 7777            # player 1
 cargo run --release -p realms-client -- --join <host-ip>:7777      # player 2
