@@ -7,6 +7,7 @@ prompts: [`sprites.md`](sprites.md).
 Legend: ✅ in the game (`assets/units/`, listed in `client/src/sheets.rs`) ·
 🎨 raw art ready in `assets/raw/`, not imported yet · ⬜ to generate.
 West views (SW, W, NW) are mirrors and are never generated.
+`tools/gen_sprites.py` reads this table to find what to generate and updates it.
 
 | Unit    | S  | SE | E  | NE | N  | Notes |
 |---------|----|----|----|----|----|-------|

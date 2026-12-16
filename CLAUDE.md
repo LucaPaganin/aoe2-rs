@@ -40,6 +40,9 @@ crates/client/   realms-client: macroquad window, camera, input, rendering, HUD
                    and image-model prompts in docs/sprites.md, progress in
                    docs/sprite-status.md (update it with every new sheet)
   examples/import_sheet.rs   magenta-keyed raw art → assets/units/*.png
+                   (also cuts a grid of views with --rows)
+tools/gen_sprites.py   batch-generates missing sheets with the Gemini API
+                 (docs/sprites.md, "Making several sheets at once")
   src/render.rs    depth-sorted drawing, unit poses, HUD, minimap
   src/fx.rs        client-only effects: particles, corpses, rubble (derived by
                    watching the world; the sim knows nothing about them)
