@@ -156,7 +156,9 @@ pub fn draw(game: &mut Game) {
     let dt = get_frame_time().min(0.1);
     // How far the sim clock is into the current tick: units are drawn between
     // their last two tick positions.
+    game.perf.mark("update");
     anim::update(&mut game.anim, &game.world, dt, game.acc / DT);
+    game.perf.mark("anim");
     let sim_dt = if game.paused || game.world.winner.is_some() {
         0.0
     } else {
@@ -170,6 +172,7 @@ pub fn draw(game: &mut Game) {
         reveal: game.reveal_all,
         sim_dt,
     });
+    game.perf.mark("fx");
     let listener = game
         .cam
         .to_world(vec2(screen_width() / 2.0, TOP_BAR + Camera::view_h() / 2.0));
@@ -188,18 +191,25 @@ pub fn draw(game: &mut Game) {
         game.reveal_all,
         get_frame_time().min(0.1),
     );
+    game.perf.mark("sound+fog-update");
     clear_background(Color::new(0.05, 0.06, 0.05, 1.0));
     draw_terrain(game);
+    game.perf.mark("terrain");
     fx::draw_rubble(&game.fx, &game.cam);
     draw_corpses(game);
-    draw_entities(game);
+    game.perf.mark("rubble+corpses");
+    let drawn = draw_entities(game);
+    game.perf.count("entities", drawn);
+    game.perf.mark("entities");
     fx::draw_particles(&game.fx, &game.cam);
     game.fog.draw(&game.cam);
     draw_effects(game);
     draw_overlays(game);
+    game.perf.mark("particles+fog+fx");
     draw_top_bar(game);
     draw_panel(game);
     draw_banner(game);
+    game.perf.mark("ui");
 }
 
 fn draw_terrain(game: &Game) {
@@ -259,7 +269,8 @@ fn draw_pos(game: &Game, e: &Entity) -> WPos {
     game.anim.get(&e.id).map_or(e.pos, |a| a.pos)
 }
 
-fn draw_entities(game: &Game) {
+/// Draws everything on screen; returns how many entities were drawn.
+fn draw_entities(game: &Game) -> usize {
     let cam = &game.cam;
     let t = cam.tile_px();
     let world = &game.world;
@@ -452,6 +463,7 @@ fn draw_entities(game: &Game) {
             EntityKind::Node(_) => {}
         }
     }
+    list.len()
 }
 
 fn draw_rally(game: &Game, from: WPos, rally: WPos) {

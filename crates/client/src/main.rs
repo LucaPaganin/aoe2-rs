@@ -6,6 +6,7 @@
 mod anim;
 mod art;
 mod fx;
+mod perf;
 mod platform;
 mod render;
 mod sheets;
@@ -149,6 +150,8 @@ pub struct Game {
     pub fog: render::FogLayer,
     /// Show the whole map regardless of fog (`--spectate`, `--nofog`).
     pub reveal_all: bool,
+    /// Frame profiler (`--perf`).
+    pub perf: perf::Perf,
     acc: f32,
     last_middle: Option<Vec2>,
 }
@@ -198,6 +201,7 @@ impl Game {
             sound: None,
             fog,
             reveal_all: spectate,
+            perf: perf::Perf::default(),
             acc: 0.0,
             last_middle: None,
         }
@@ -998,6 +1002,7 @@ impl Game {
         self.update_camera(dt);
         let buttons = self.buttons();
         self.handle_input(&buttons);
+        self.perf.mark("input");
 
         if !self.paused && self.world.winner.is_none() {
             self.acc += dt * self.speed();
@@ -1026,7 +1031,9 @@ impl Game {
                 self.acc -= DT;
                 steps += 1;
             }
+            self.perf.count("ticks", steps);
         }
+        self.perf.mark("sim");
 
         let world = &self.world;
         let (me, reveal) = (self.me, self.reveal_all);
@@ -1090,7 +1097,7 @@ fn window_conf() -> Conf {
 
 #[macroquad::main(window_conf)]
 async fn main() {
-    // Usage: ferrum-realms [seed] [--ai easy|normal|hard] [--spectate] [--fog] [--nofog] [--speed N] [--zoom Z] [--look X Y]
+    // Usage: ferrum-realms [seed] [--ai easy|normal|hard] [--spectate] [--fog] [--nofog] [--speed N] [--zoom Z] [--look X Y] [--perf] [--stress N]
     // In the browser the options come from the page URL (see `platform`).
     let args = platform::args();
     let seed = args
@@ -1201,6 +1208,14 @@ async fn main() {
             game.cam.center_on(WPos::new(x, y));
         }
     }
+    // `--stress N`: N extra soldiers per side fighting in the middle of the
+    // map, for performance measurements (combine with `--perf`).
+    if let Some(n) = value("--stress").and_then(|v| v.parse::<usize>().ok()) {
+        mapgen::spawn_armies(&mut game.world, n);
+        game.reveal_all = true;
+        let (w, h) = (game.world.map.width as f32, game.world.map.height as f32);
+        game.cam.center_on(WPos::new(w / 2.0, h / 2.0));
+    }
     if !args.iter().any(|a| a == "--mute") {
         game.sound = sound::Sounds::load().await;
     }
@@ -1209,10 +1224,13 @@ async fn main() {
             game.speed_idx = n.min(SPEEDS.len() - 1);
         }
     }
+    game.perf = perf::Perf::new(args.iter().any(|a| a == "--perf"));
     loop {
+        game.perf.begin_frame();
         game.update();
         render::draw(&mut game);
         next_frame().await;
+        game.perf.end_frame();
     }
 }
 

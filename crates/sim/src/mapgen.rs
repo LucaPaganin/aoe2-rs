@@ -157,3 +157,49 @@ pub fn home_of(world: &World, player: u8) -> Option<Vec2> {
         .find(|e| e.owner == Some(player) && e.building_kind() == Some(BuildingKind::TownHall))
         .map(|e| e.pos)
 }
+
+/// Benchmark aid (`--stress N` in the client): puts `per_side` mixed soldiers
+/// of each player in two blocks facing each other around the map centre and
+/// sends them at each other with an attack-move, so crowds, targeting and
+/// pathfinding all get exercised. Goes through the normal command path.
+pub fn spawn_armies(world: &mut World, per_side: usize) {
+    use crate::world::Command;
+    const MIX: [UnitKind; 4] = [
+        UnitKind::Soldier,
+        UnitKind::Pikeman,
+        UnitKind::Archer,
+        UnitKind::Rider,
+    ];
+    let (w, h) = (world.map.width, world.map.height);
+    let cols = ((per_side as f32).sqrt().ceil() as i32).max(1);
+    let mut armies = [Vec::new(), Vec::new()];
+    for (p, army) in armies.iter_mut().enumerate() {
+        for i in 0..per_side as i32 {
+            let (col, row) = (i % cols, i / cols);
+            let x = if p == 0 {
+                w / 2 - 3 - col
+            } else {
+                w / 2 + 3 + col
+            };
+            let y = h / 2 - cols / 2 + row;
+            let want = TilePos::new(x.clamp(0, w - 1), y.clamp(0, h - 1));
+            if let Some(t) = world.map.nearest_walkable(want, 6) {
+                let kind = MIX[i as usize % MIX.len()];
+                army.push(world.spawn_unit(p as u8, kind, t.center()));
+            }
+        }
+    }
+    let targets = [
+        Vec2::new(w as f32 - 18.0, h as f32 - 18.0),
+        Vec2::new(18.0, 18.0),
+    ];
+    for (p, army) in armies.into_iter().enumerate() {
+        let _ = world.issue(
+            p as u8,
+            Command::AttackMove {
+                units: army,
+                target: targets[p],
+            },
+        );
+    }
+}

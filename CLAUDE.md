@@ -16,6 +16,10 @@ names and look.
 
 Design decisions and the roadmap live in [`docs/design.md`](docs/design.md).
 Read it before adding features and update it when a decision changes.
+Performance measurements, budgets and known hot spots:
+[`docs/performance.md`](docs/performance.md); run the `bench` example before and
+after touching `world.rs` hot paths or `path.rs` (identical state hashes = same
+behaviour).
 Art and animation direction (style bible, animation method, atlas budgets,
 phased plan with gates): [`docs/art-direction.md`](docs/art-direction.md). Read
 it before generating more sprites or touching `anim.rs`/`art.rs`.
@@ -34,6 +38,7 @@ crates/sim/      realms-sim: headless, deterministic game logic, zero dependenci
   src/ai.rs        scripted opponent (issues ordinary Commands)
   src/replay.rs    command text codec, Replay (also used as save game)
   examples/headless.rs   AI-vs-AI match with per-minute economy report
+  examples/bench.rs      repeatable ms-per-tick benchmark with many units
   tests/ai_match.rs      integration tests (AI matches, determinism)
 crates/net/      realms-net: two-player lockstep over TCP (std only), desync hash
 crates/client/   realms-client: macroquad window, camera, input, rendering, HUD
@@ -52,6 +57,7 @@ tools/gen_sprites.py   batch-generates missing sheets with the Gemini API
                  (docs/sprites.md, "Making several sheets at once");
                  .github/workflows/gen-sprites.yml runs it from GitHub
   src/render.rs    depth-sorted drawing, unit poses, HUD, minimap
+  src/perf.rs      optional frame profiler (--perf), --stress N crowds
   src/fx.rs        client-only effects: particles, corpses, rubble (derived by
                    watching the world; the sim knows nothing about them)
   src/platform.rs  desktop vs browser: launch options (CLI or URL query), saves
@@ -107,6 +113,7 @@ web/             browser build: index.html, realms.js (JS side of platform.rs),
 cargo test --workspace --release        # unit + AI-vs-AI integration tests
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
+cargo run --release -p realms-sim --example bench -- --units 400,1000,2000   # ms per tick
 cargo run --release -p realms-client -- [seed] [--spectate] [--speed N]
 cargo run --release -p realms-client -- 42 --host 7777        # lockstep host
 cargo run --release -p realms-client -- --join 127.0.0.1:7777  # lockstep guest
