@@ -49,9 +49,9 @@ cargo run --release -p realms-client --example import_sheet -- \
     assets/raw/soldier_e.png assets/units/soldier_e.png
 ```
 
-The importer reads PNG only: convert JPEGs first (`magick in.jpg -resize 50%
-assets/raw/soldier_e.png`; halving a 3750 px wide image keeps plenty of detail
-and the repo small). The tool keys out the magenta (with despill on the edges), finds the 4
+The importer reads PNG and JPEG, but keep `assets/raw/` in PNG and not too big
+(`magick in.jpg -resize 50% assets/raw/soldier_e.png`; halving a 3750 px wide
+image keeps plenty of detail and the repo small). The tool keys out the magenta (with despill on the edges), finds the 4
 figures, scales them all by one factor so the tallest is 104 px, and writes a
 640×160 RGBA PNG: four 160×160 cells at 128 px per tile, the planted foot on
 row 148 and the head centred in the cell. Options: `--frames N`,
@@ -65,6 +65,56 @@ Then add the sheet to `SHEETS` in `client/src/sheets.rs`:
 
 At startup the client recolours each sheet per player, halves it to the atlas
 resolution (64 px per tile) and packs it in the atlas.
+
+## Making several sheets at once
+
+Two ways, both using the same rules (the skill in `gemini-skill.md`) and the
+same importer. Do the S (front) sheet of a unit first and check it: every
+other view is made from it.
+
+**From the terminal, with the Gemini API** (`tools/gen_sprites.py`, Python 3,
+no packages). It reads the index in `sprite-status.md`, asks the model for
+every sheet still marked ⬜ (skill as system prompt, with `soldier_s` as style
+reference, the unit's S sheet and its sketch as character references), saves
+the raw art in `assets/raw/`, imports it, adds it to `sheets.rs` and updates
+the index.
+
+```sh
+export GEMINI_API_KEY=...      # key from Google AI Studio; only in your shell
+python3 tools/gen_sprites.py --dry-run     # list the requests, nothing is sent
+python3 tools/gen_sprites.py               # S sheet of every unit still missing one
+python3 tools/gen_sprites.py               # after checking them: the other views
+python3 tools/gen_sprites.py --units archer --views ne --force   # redo one sheet
+```
+
+Useful flags: `--mode grid` (one request per unit with a row per view, like
+`sheets` below), `--chain` (go on with the other views right after the S
+sheet), `--raw-only` (stop at `assets/raw/`), `--model`, `--size 1K|2K|4K`,
+`--list-models`. The rider and the ram are generated but not imported until
+the importer has a bigger cell. The model id is the one in the Gemini API docs
+today (`gemini-3.1-flash-image`); if Google renames it, pass `--model` or set
+`GEMINI_IMAGE_MODEL`.
+
+**In the Gemini chat: `sheets <unit> [views]`.** One image, one row per view
+(default SE, E, NE, N), 4 frames per row. Download it (PNG or JPEG) and cut it
+into all the views in one go:
+
+```sh
+cargo run --release -p realms-client --example import_sheet -- grid.jpg \
+    'assets/units/pikeman_{view}.png' --rows se,e,ne,n \
+    --save-bands 'assets/raw/pikeman_{view}.png'
+```
+
+`--rows` lists the views from top to bottom, `{view}` is replaced by each name
+and `--save-bands` writes every row as its own raw PNG, so `assets/raw/` keeps
+one file per view whichever way it was made (do not commit the grid). The
+importer finds the rows by the magenta bands between them and falls back to
+equal bands with a warning, so check that warning. If one row is wrong, redo
+just that view with `sheet <unit> <view>`.
+
+A grid is quicker but each figure is drawn smaller and the model keeps rows
+less consistent than in a single request; if the views drift apart, use
+`sheet` per view (or `gen_sprites.py` in its default mode).
 
 ## Prompts (Nano Banana / Gemini image)
 

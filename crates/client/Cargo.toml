@@ -13,3 +13,9 @@ path = "src/main.rs"
 realms-sim = { path = "../sim" }
 realms-net = { path = "../net" }
 macroquad = { version = "0.4", features = ["audio"] }
+
+[dev-dependencies]
+# Lets `import_sheet` read JPEGs (Gemini's chat exports JPEG). Cargo unifies the
+# feature into macroquad's own `image` only when examples/tests are built, so
+# the game binary and the wasm build are unchanged.
+image = { version = "0.24", default-features = false, features = ["jpeg"] }
