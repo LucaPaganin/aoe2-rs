@@ -1,0 +1,207 @@
+name: Generate sprites
+
+# Runs tools/gen_sprites.py: asks the Gemini image API for the unit sprite
+# sheets still marked ⬜ in docs/sprite-status.md, imports them, and publishes
+# the result (see docs/sprites.md, "Making several sheets at once").
+#
+# Manual only: Actions tab → "Generate sprites" → Run workflow.
+# One-time setup: repository Settings → Secrets and variables → Actions →
+# New repository secret `GEMINI_API_KEY` (a Google AI Studio key). The key is
+# only read from the secret; it is never written to the repo or the logs.
+#
+# Publishing: "main" commits the new sheets straight to main (after fmt and
+# the client tests pass); "pull-request" opens a PR to look at them first. A
+# push made with the workflow token does not start other workflows, so this
+# one starts the web demo build itself after pushing to main.
+on:
+  workflow_dispatch:
+    inputs:
+      units:
+        description: "Units, space or comma separated (empty = every unit with missing sheets)"
+        required: false
+        default: ""
+      views:
+        description: "Views to generate: s,se,e,ne,n"
+        required: false
+        default: "s,se,e,ne,n"
+      mode:
+        description: "sheet = one request per view; grid = one image per unit with a row per view"
+        type: choice
+        options: [sheet, grid]
+        default: sheet
+      chain:
+        description: "Make the other views right after a unit's S sheet (default: S first, check it, run again)"
+        type: boolean
+        default: false
+      force:
+        description: "Regenerate sheets that already exist"
+        type: boolean
+        default: false
+      dry_run:
+        description: "Only list the requests that would be made (no key needed, nothing sent or committed)"
+        type: boolean
+        default: false
+      size:
+        description: "Image size"
+        type: choice
+        options: ["2K", "1K", "4K"]
+        default: "2K"
+      model:
+        description: "Image model id (empty = the script's default)"
+        required: false
+        default: ""
+      publish:
+        description: "Where the new sheets go"
+        type: choice
+        options: [main, pull-request]
+        default: main
+
+concurrency:
+  group: gen-sprites
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      # Inputs go through the environment, never straight into a shell line.
+      IN_UNITS: ${{ inputs.units }}
+      IN_VIEWS: ${{ inputs.views }}
+      IN_MODE: ${{ inputs.mode }}
+      IN_CHAIN: ${{ inputs.chain }}
+      IN_FORCE: ${{ inputs.force }}
+      IN_DRY: ${{ inputs.dry_run }}
+      IN_SIZE: ${{ inputs.size }}
+      IN_MODEL: ${{ inputs.model }}
+      IN_PUBLISH: ${{ inputs.publish }}
+    steps:
+      - name: Check the inputs
+        run: |
+          units="${IN_UNITS//,/ }"
+          views="${IN_VIEWS// /}"
+          [[ "$units" =~ ^[a-z\ ]*$ ]] || { echo "::error::units: lowercase names only"; exit 1; }
+          [[ "$views" =~ ^[a-z,]+$ ]] || { echo "::error::views: use s,se,e,ne,n"; exit 1; }
+          [[ "$IN_MODEL" =~ ^[A-Za-z0-9._-]*$ ]] || { echo "::error::model: bad id"; exit 1; }
+          if [ "$IN_PUBLISH" = main ] && [ "$GITHUB_REF" != refs/heads/main ] && [ "$IN_DRY" != true ]; then
+            echo "::error::publish=main needs the workflow to run on the main branch (pick 'pull-request' or run it on main)"
+            exit 1
+          fi
+          if [ "$IN_DRY" != true ] && [ -z "$GEMINI_API_KEY" ]; then
+            echo "::error::Secret GEMINI_API_KEY is not set (Settings → Secrets and variables → Actions → New repository secret)"
+            exit 1
+          fi
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: System libraries (audio)
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Generate
+        id: gen
+        continue-on-error: true
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          args=(--views "${IN_VIEWS// /}" --mode "$IN_MODE" --size "$IN_SIZE")
+          units="${IN_UNITS//,/ }"
+          # shellcheck disable=SC2206  # validated above: lowercase words only
+          [ -n "${units// /}" ] && args+=(--units $units)
+          [ -n "$IN_MODEL" ] && args+=(--model "$IN_MODEL")
+          [ "$IN_CHAIN" = true ] && args+=(--chain)
+          [ "$IN_FORCE" = true ] && args+=(--force)
+          [ "$IN_DRY" = true ] && args+=(--dry-run)
+          python3 tools/gen_sprites.py "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/gen.log"
+          exit "${PIPESTATUS[0]}"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo '### gen_sprites.py'
+            echo '```'
+            tail -n 60 "$RUNNER_TEMP/gen.log" 2>/dev/null || echo "(no output)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Changed files
+        id: changes
+        if: inputs.dry_run != true
+        run: |
+          git add -A assets docs crates/client/src/sheets.rs
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing new to commit."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git diff --cached --stat
+          fi
+
+      - name: Keep the new files as an artifact
+        if: steps.changes.outputs.changed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sprites-${{ github.run_id }}
+          path: |
+            assets/raw
+            assets/units
+          retention-days: 30
+
+      # Same guards as CI, on the new sheets: sheets.rs formatting and the
+      # client tests (which decode every registered sheet).
+      - name: Check the result
+        if: steps.changes.outputs.changed == 'true'
+        run: |
+          cargo fmt --all --check
+          cargo test -p realms-client --release
+
+      - name: Publish
+        id: publish
+        if: steps.changes.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          msg="Generate sprite sheets with Gemini (run ${GITHUB_RUN_ID})"
+          git commit -q -m "$msg" -m "Workflow: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          if [ "$IN_PUBLISH" = main ]; then
+            for i in 1 2 3; do
+              git pull -q --rebase origin main && git push origin HEAD:main && { echo "pushed=main" >> "$GITHUB_OUTPUT"; exit 0; }
+              sleep $((i * 5))
+            done
+            echo "::error::could not push to main (branch protection? use publish=pull-request). The files are in the artifact."
+            exit 1
+          else
+            branch="sprites/gen-${GITHUB_RUN_ID}"
+            git push origin "HEAD:refs/heads/$branch"
+            gh pr create --base main --head "$branch" --title "$msg" \
+              --body "New unit sheets from tools/gen_sprites.py. Check the art in assets/raw before merging. Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "pushed=pr" >> "$GITHUB_OUTPUT"
+          fi
+
+      # A push made with the workflow token does not trigger the other
+      # workflows; workflow_dispatch is the exception, so ask for the demo.
+      - name: Rebuild the web demo
+        if: steps.publish.outputs.pushed == 'main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --ref main
+
+      # What was generated is kept above; now report that part failed.
+      - name: Fail if some request failed
+        if: steps.gen.outcome == 'failure'
+        run: |
+          echo "::error::Some sprite requests failed, see 'Generate' above. The sheets that worked were published."
+          exit 1

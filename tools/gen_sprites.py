@@ -16,6 +16,8 @@ the index. Standard library only.
 The S (front) sheet is the character reference for the other views, so a unit
 without one only gets its S sheet per run, to be looked at before the rest is
 generated from it. `--chain` goes on to the other views straight away.
+Exits 1 if any request failed (what worked is kept). The workflow
+.github/workflows/gen-sprites.yml runs this script from GitHub Actions.
 """
 
 import argparse
@@ -418,6 +420,10 @@ def main():
         print(f"  {unit:8} {view:10} {what}")
     print("\nLook at assets/raw/ (and play a match) before committing. "
           "Fix a bad one with: --units <unit> --views <view> --force")
+    # Non-zero when a request failed, after everything that worked was saved
+    # (the GitHub workflow still commits those, then reports the failure).
+    if any(what.startswith("FAILED") for _, _, what in report):
+        sys.exit(1)
 
 
 if __name__ == "__main__":

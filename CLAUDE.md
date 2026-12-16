@@ -46,7 +46,8 @@ crates/client/   realms-client: macroquad window, camera, input, rendering, HUD
   src/anim.rs      unit animation state: tick interpolation, gait phase from
                    distance walked, turn smoothing, bob/sway/squash pose
 tools/gen_sprites.py   batch-generates missing sheets with the Gemini API
-                 (docs/sprites.md, "Making several sheets at once")
+                 (docs/sprites.md, "Making several sheets at once");
+                 .github/workflows/gen-sprites.yml runs it from GitHub
   src/render.rs    depth-sorted drawing, unit poses, HUD, minimap
   src/fx.rs        client-only effects: particles, corpses, rubble (derived by
                    watching the world; the sim knows nothing about them)
