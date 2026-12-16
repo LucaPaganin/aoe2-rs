@@ -86,6 +86,12 @@ pub enum Action {
     Research(Research),
     CancelResearch,
     Ungarrison,
+    /// Town Hall: nearby workers shelter in buildings with room.
+    Alarm,
+    /// Town Hall: sheltered workers come out and go back to work.
+    AllClear,
+    /// Toggle automatic rebuilding of exhausted farms.
+    AutoReseed,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -211,6 +217,18 @@ impl Game {
 
     fn say(&mut self, msg: impl Into<String>) {
         self.message = Some((msg.into(), 2.5));
+    }
+
+    /// Issues a unit command, queued behind current orders when Shift is held.
+    fn issue_unit(&mut self, cmd: Command) -> bool {
+        let shift = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
+        if shift {
+            self.issue(Command::Queue {
+                command: Box::new(cmd),
+            })
+        } else {
+            self.issue(cmd)
+        }
     }
 
     fn issue(&mut self, cmd: Command) -> bool {
@@ -398,6 +416,28 @@ impl Game {
                         hint: String::new(),
                     });
                 }
+                if kind == BuildingKind::TownHall {
+                    out.push(Button {
+                        icon: None,
+                        label: "Alarm",
+                        detail: "shelter".into(),
+                        key: KeyCode::B,
+                        key_name: "B",
+                        action: Action::Alarm,
+                        lock: None,
+                        hint: "Nearby workers shelter in buildings with room".into(),
+                    });
+                    out.push(Button {
+                        icon: None,
+                        label: "All clear",
+                        detail: "back to work".into(),
+                        key: KeyCode::N,
+                        key_name: "N",
+                        action: Action::AllClear,
+                        lock: None,
+                        hint: "Sheltered workers come out and return to work".into(),
+                    });
+                }
                 if e.research.is_some() {
                     out.push(Button {
                         icon: None,
@@ -446,6 +486,17 @@ impl Game {
                     },
                 });
             }
+            let reseed = self.world.players[self.me as usize].auto_reseed;
+            out.push(Button {
+                icon: None,
+                label: "Auto farms",
+                detail: if reseed { "on" } else { "off" }.into(),
+                key: KeyCode::J,
+                key_name: "J",
+                action: Action::AutoReseed,
+                lock: None,
+                hint: "Rebuild exhausted farms automatically (costs wood)".into(),
+            });
         }
         if !self.selected_units(false).is_empty() {
             out.push(Button {
@@ -537,6 +588,25 @@ impl Game {
                     self.issue(Command::CancelResearch { building });
                 }
             }
+            Action::Alarm => {
+                if let Some(building) = self.selected_building() {
+                    self.issue(Command::Alarm { building });
+                }
+            }
+            Action::AllClear => {
+                if let Some(building) = self.selected_building() {
+                    self.issue(Command::AllClear { building });
+                }
+            }
+            Action::AutoReseed => {
+                let on = !self.world.players[self.me as usize].auto_reseed;
+                self.issue(Command::SetAutoReseed { on });
+                self.say(if on {
+                    "Farms are rebuilt automatically"
+                } else {
+                    "Farms are no longer rebuilt"
+                });
+            }
         }
     }
 
@@ -580,7 +650,7 @@ impl Game {
         if let Some(t) = target {
             let id = t.id;
             if t.owner.is_some_and(|o| o != self.me) {
-                self.issue(Command::Attack { units, target: id });
+                self.issue_unit(Command::Attack { units, target: id });
                 self.mark(p, RED);
                 return;
             }
@@ -622,7 +692,7 @@ impl Game {
                 return;
             }
             if shelter {
-                self.issue(Command::Garrison {
+                self.issue_unit(Command::Garrison {
                     units,
                     building: id,
                 });
@@ -631,12 +701,12 @@ impl Game {
             }
             if !workers.is_empty() {
                 if self.world.gatherable(self.me, t).is_some() {
-                    self.issue(Command::Gather {
+                    self.issue_unit(Command::Gather {
                         units: workers,
                         node: id,
                     });
                     if !others.is_empty() {
-                        self.issue(Command::Move {
+                        self.issue_unit(Command::Move {
                             units: others,
                             target: p,
                         });
@@ -645,12 +715,12 @@ impl Game {
                     return;
                 }
                 if t.owner == Some(self.me) && t.building_kind().is_some() && !t.is_complete() {
-                    self.issue(Command::Construct {
+                    self.issue_unit(Command::Construct {
                         units: workers,
                         site: id,
                     });
                     if !others.is_empty() {
-                        self.issue(Command::Move {
+                        self.issue_unit(Command::Move {
                             units: others,
                             target: p,
                         });
@@ -660,7 +730,7 @@ impl Game {
                 }
             }
         }
-        self.issue(Command::Move { units, target: p });
+        self.issue_unit(Command::Move { units, target: p });
         self.mark(p, WHITE);
     }
 
@@ -670,7 +740,7 @@ impl Game {
             Mode::Place(kind) => {
                 let tile = self.placement_tile(kind);
                 let units = self.selected_units(true);
-                if self.issue(Command::Build { units, kind, tile })
+                if self.issue_unit(Command::Build { units, kind, tile })
                     && !is_key_down(KeyCode::LeftShift)
                 {
                     self.mode = Mode::Normal;
@@ -678,7 +748,7 @@ impl Game {
             }
             Mode::AttackMove => {
                 let units = self.selected_units(false);
-                self.issue(Command::AttackMove { units, target: p });
+                self.issue_unit(Command::AttackMove { units, target: p });
                 self.mark(p, RED);
                 self.mode = Mode::Normal;
             }

@@ -937,6 +937,7 @@ fn order_text(o: &Order) -> &'static str {
         Order::Build { .. } => "Building",
         Order::Garrison { .. } => "Entering building",
         Order::Deposit { .. } => "Returning resources",
+        Order::Follow { .. } => "Following",
     }
 }
 

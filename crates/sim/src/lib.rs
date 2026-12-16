@@ -23,4 +23,4 @@ pub struct EntityId(pub u32);
 pub use data::{BuildingKind, NodeKind, ResourceKind, Stock, UnitClass, UnitKind};
 pub use math::{Rect, TilePos, Vec2};
 pub use tech::{Age, Research, Tech};
-pub use world::{Command, CommandError, Entity, EntityKind, Order, PlayerId, World};
+pub use world::{Command, CommandError, Entity, EntityKind, Order, PlayerId, RallyTarget, World};
