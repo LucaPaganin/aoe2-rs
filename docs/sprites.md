@@ -2,7 +2,8 @@
 
 Painted units (`client/src/art.rs`) can be replaced, one unit at a time, by
 sprite sheets drawn by hand or with an image model. This file is the spec for
-those sheets and the prompts used to make them.
+those sheets and the prompts used to make them. What exists and what is
+still missing is tracked in [`sprite-status.md`](sprite-status.md).
 
 ## Views
 

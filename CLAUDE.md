@@ -37,7 +37,8 @@ crates/client/   realms-client: macroquad window, camera, input, rendering, HUD
   src/art.rs       procedural sprites (CPU painter, supersampled) packed in one
                    atlas; terrain baked to a texture. All art is made in code.
   src/sheets.rs    external unit sprite sheets (5 views, team recolour); spec
-                   and image-model prompts in docs/sprites.md
+                   and image-model prompts in docs/sprites.md, progress in
+                   docs/sprite-status.md (update it with every new sheet)
   examples/import_sheet.rs   magenta-keyed raw art → assets/units/*.png
   src/render.rs    depth-sorted drawing, unit poses, HUD, minimap
   src/fx.rs        client-only effects: particles, corpses, rubble (derived by
