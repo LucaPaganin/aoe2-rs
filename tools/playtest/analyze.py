@@ -237,6 +237,44 @@ def crops(shot_path, out_path, n=3, w=320, h=180, scale=3):
     sheet.save(out_path)
 
 
+def analyze_work(run, shots, add):
+    """`work` scenario: bursts of screenshots of workers at work. For each burst
+    count how many consecutive frames differ in the game area and how many
+    distinct poses the moving region shows; a worker that rocks or freezes
+    shows few distinct poses. Also saves a frame strip of the moving region."""
+    import numpy as np
+    bursts = {}
+    for s in shots:
+        m = re.match(r"(work-[a-z]+)-(\d+)$", s["name"])
+        if m:
+            bursts.setdefault(m.group(1), []).append(run / s["file"])
+    out = {}
+    for name, files in bursts.items():
+        ims = [np.asarray(Image.open(f).convert("RGB"), dtype=np.int16)[30:545] for f in sorted(files)]
+        diffs = [np.abs(a - b).sum(axis=2) > 40 for a, b in zip(ims, ims[1:])]
+        changed = sum(1 for d in diffs if d.sum() > 20)
+        moving = np.zeros_like(diffs[0])
+        for d in diffs:
+            moving |= d
+        ys, xs = np.nonzero(moving)
+        if len(ys) == 0:
+            add("warn", "work", f"{name}: nothing moved in {len(ims)} frames (no worker at work in view?)")
+            continue
+        cy, cx = int(np.median(ys)), int(np.median(xs))
+        y0, x0 = max(cy - 40, 0), max(cx - 40, 0)
+        crop = [im[y0:y0 + 80, x0:x0 + 80] for im in ims]
+        distinct = len({c.astype(np.uint8).tobytes() for c in crop})
+        out[name] = {"frames": len(ims), "changed_pairs": changed, "distinct_crops": distinct, "crop": [x0, y0 + 30, 80, 80]}
+        strip = Image.new("RGB", (80 * len(crop), 80))
+        for i, c in enumerate(crop):
+            strip.paste(Image.fromarray(c.astype(np.uint8)), (80 * i, 0))
+        (run / "sheets").mkdir(exist_ok=True)
+        strip.resize((strip.width * 2, strip.height * 2), Image.NEAREST).save(run / "sheets" / f"{name}-strip.png")
+        sev = "ok" if distinct >= max(4, len(ims) // 3) else "warn"
+        add(sev, "work", f"{name}: {changed} of {len(ims) - 1} frame pairs differ; {distinct} distinct images in the busiest 80x80 region (strip in sheets/{name}-strip.png)")
+    return out
+
+
 def main():
     args = sys.argv[1:]
     if not args:
@@ -352,6 +390,9 @@ def main():
         if st["object_share"] < 0.008:
             add("warn", "camera", f"{s['name']}: the view shows almost only bare ground ({st['object_share']*100:.2f} % of pixels are objects); the scripted camera missed the action", s["file"])
     (run / "sheets").mkdir(exist_ok=True)
+    if raw["scenario"] == "work":
+        analyze_work(run, shots, add)
+        shots = [s for s in shots if s["name"].endswith("-00")]
     if shots:
         contact_sheet([run / s["file"] for s in shots], run / "sheets" / "overview.png")
         for s in shots:
