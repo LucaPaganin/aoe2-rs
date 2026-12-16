@@ -52,8 +52,9 @@ server: pushes to `main` publish it on GitHub Pages
 (`.github/workflows/pages.yml`, demo at
 <https://lucapaganin.github.io/aoe2-rs/>). Every open pull request from this
 repository is also published at `/pr-<number>/` (list at `/previews/`), with
-the link posted as a comment on the PR; the folder disappears when the PR is
-closed. To build and serve it locally:
+the link posted as a comment on the PR. The preview is refreshed a few
+minutes after each push (when the CI workflow finishes); the folder disappears
+at the next refresh after the PR is closed. To build and serve it locally:
 
 ```sh
 rustup target add wasm32-unknown-unknown
