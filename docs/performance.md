@@ -60,7 +60,20 @@ realms-sim --example bench`, then `valgrind --tool=callgrind` on the example and
 | pathburst | 0.7 / 1.7       | 1.4 / 4.1        | 2.7 / 5.8        |
 | workers   | 1.1 / 2.6       | 3.1 / 7.1        | 7.4 / 17.7       |
 
-Worst single tick: 20-30 ms (march/pathburst at 400) up to 100-130 ms (2000
+After the spatial grid for enemy search (finding 1; same state hashes):
+
+| scenario  | N=400 avg / p99 | N=1000 avg / p99 | N=2000 avg / p99 |
+|-----------|-----------------|------------------|------------------|
+| idle      | 0.6 / 1.6       | 1.2 / 3.7        | 2.4 / 6.5        |
+| march     | 0.7 / 1.8       | 1.4 / 2.9        | 2.8 / 6.1        |
+| battle    | 1.1 / 3.5       | 1.4 / 3.0        | 2.9 / 6.6        |
+| pathburst | 0.7 / 1.8       | 1.9 / 4.6        | 2.8 / 8.2        |
+| workers   | 1.4 / 3.4       | 4.5 / 10.8       | 9.5 / 27.5       |
+
+Cost is now close to linear in unit count; what is left at the top end is path
+search (pathburst, workers).
+
+Worst single tick (before): 20-30 ms (march/pathburst at 400) up to 100-130 ms (2000
 units), and 130 / 290 / 675 ms for 400 / 1000 / 2000 workers sent to trees.
 
 Real AI-vs-AI matches (seed 7, 25 minutes): 0.1-0.4 ms per tick, worst tick
@@ -80,11 +93,15 @@ the budget; the cost is quadratic in unit count and only bites above ~1000.
 
 ## Findings, in order of impact
 
-1. **Enemy search is O(entities) per unit per tick** (`find_enemy_near_filtered`
-   in `world.rs`): every idle or attack-moving soldier scans the whole entity
-   map each tick. 93 % of the tick with 1000 idle soldiers. Fix: spatial grid
-   so a query only looks at nearby cells; results must stay identical (same
-   nearest-first, building-last, lowest-id tie-break).
+1. **Enemy search was O(entities) per unit per tick** (`find_enemy_near_filtered`
+   in `world.rs`): every idle or attack-moving soldier scanned the whole entity
+   map each tick, 93 % of the tick with 1000 idle soldiers. **Fixed** with
+   `grid.rs`, a per-tick spatial snapshot (own units are skipped without a
+   lookup); answers are identical to the full scan (unit test
+   `enemy_search_matches_a_full_scan`, and every bench hash is unchanged).
+   2000 idle units: 34.7 -> 2.4 ms per tick. Other full scans of the same kind
+   remain but only for few callers (`building_defense` per tower, node lookups
+   for gatherers).
 2. **A\* spikes.** One search allocates three map-sized vectors and an unreachable
    goal (a tree inside a forest) floods up to `MAX_EXPANSIONS = 30000` nodes,
    which is more than the whole 96x96 map. 2000 simultaneous orders cost 100 ms

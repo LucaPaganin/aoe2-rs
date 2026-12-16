@@ -6,6 +6,7 @@
 
 pub mod ai;
 pub mod data;
+pub mod grid;
 pub mod map;
 pub mod mapgen;
 pub mod math;
