@@ -19,7 +19,11 @@
 <script src="mq_js_bundle.js"></script>
 <script src="realms.js"></script>
 <script>
-  document.getElementById("glcanvas").focus();
+  var gameCanvas = document.getElementById("glcanvas");
+  // Right click is a game command (move/attack/gather): keep the browser's
+  // context menu off the game canvas only; the rest of the page is untouched.
+  gameCanvas.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+  gameCanvas.focus();
   load("ferrum-realms.wasm");
   // The first frame replaces the message; the game paints over the canvas.
   requestAnimationFrame(function hide() {
