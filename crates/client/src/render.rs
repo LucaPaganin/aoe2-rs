@@ -158,6 +158,11 @@ pub fn draw(game: &mut Game) {
     // their last two tick positions.
     game.perf.mark("update");
     anim::update(&mut game.anim, &game.world, dt, game.acc / DT);
+    for &(id, dir) in &game.pins {
+        if let Some(a) = game.anim.get_mut(&id) {
+            a.pin_facing(dir);
+        }
+    }
     game.perf.mark("anim");
     let sim_dt = if game.paused || game.world.winner.is_some() {
         0.0

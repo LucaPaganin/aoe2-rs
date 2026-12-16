@@ -9,6 +9,7 @@ mod fx;
 mod perf;
 mod platform;
 mod render;
+mod scene;
 mod sheets;
 mod sound;
 
@@ -152,6 +153,8 @@ pub struct Game {
     pub reveal_all: bool,
     /// Frame profiler (`--perf`).
     pub perf: perf::Perf,
+    /// Facings held fixed by a showcase scene (see `scene`); empty in a game.
+    pub pins: Vec<(EntityId, u8)>,
     acc: f32,
     last_middle: Option<Vec2>,
 }
@@ -202,6 +205,7 @@ impl Game {
             fog,
             reveal_all: spectate,
             perf: perf::Perf::default(),
+            pins: Vec::new(),
             acc: 0.0,
             last_middle: None,
         }
@@ -1097,7 +1101,7 @@ fn window_conf() -> Conf {
 
 #[macroquad::main(window_conf)]
 async fn main() {
-    // Usage: ferrum-realms [seed] [--ai easy|normal|hard] [--spectate] [--fog] [--nofog] [--speed N] [--zoom Z] [--look X Y] [--perf] [--stress N]
+    // Usage: ferrum-realms [seed] [--ai easy|normal|hard] [--spectate] [--fog] [--nofog] [--speed N] [--zoom Z] [--look X Y] [--perf] [--stress N] [--scene gallery]
     // In the browser the options come from the page URL (see `platform`).
     let args = platform::args();
     let seed = args
@@ -1175,6 +1179,14 @@ async fn main() {
         let mut g = Game::from_world(world, rp.seed, 0, false);
         g.reveal_all = true;
         g.replay = Some((rp, 0));
+        g
+    } else if value("--scene").as_deref() == Some("gallery") {
+        // Showcase for the automatic playtester: every unit, building and node.
+        let (world, pins) = scene::gallery();
+        let mut g = Game::from_world(world, seed, 0, false);
+        g.reveal_all = true;
+        g.pins = pins;
+        g.cam.center_on(WPos::new(13.0, 8.0));
         g
     } else {
         Game::new(seed, spectate)
