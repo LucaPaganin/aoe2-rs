@@ -7,6 +7,7 @@ mod art;
 mod fx;
 mod platform;
 mod render;
+mod sheets;
 mod sound;
 
 use macroquad::prelude::*;
