@@ -10,7 +10,9 @@ name: Generate sprites
 # only read from the secret; it is never written to the repo or the logs.
 #
 # Publishing: "main" commits the new sheets straight to main (after fmt and
-# the client tests pass); "pull-request" opens a PR to look at them first. A
+# the client tests pass); "pull-request" opens a PR to look at them first;
+# "branch" only pushes a branch sprites/gen-<run> (to look at, then merge or
+# delete it). `note` and `refs` are passed to every request. A
 # push made with the workflow token does not start other workflows, so this
 # one starts the web demo build itself after pushing to main.
 on:
@@ -18,6 +20,18 @@ on:
     inputs:
       units:
         description: "Units, space or comma separated (empty = every unit with missing sheets)"
+        required: false
+        default: ""
+      buildings:
+        description: "Building images: names such as townhall, house, mill, or 'all' (alone, no units)"
+        required: false
+        default: ""
+      note:
+        description: "Free text for the model on every request: a fix or a detail to change"
+        required: false
+        default: ""
+      refs:
+        description: "Extra reference images, repo paths separated by spaces (png/jpg, e.g. assets/raw/archer_s.png)"
         required: false
         default: ""
       views:
@@ -51,9 +65,9 @@ on:
         required: false
         default: ""
       publish:
-        description: "Where the new sheets go"
+        description: "Where the new sheets go (branch = a branch only, to look at them first)"
         type: choice
-        options: [main, pull-request]
+        options: [main, pull-request, branch]
         default: main
 
 concurrency:
@@ -72,6 +86,9 @@ jobs:
     env:
       # Inputs go through the environment, never straight into a shell line.
       IN_UNITS: ${{ inputs.units }}
+      IN_BUILDINGS: ${{ inputs.buildings }}
+      IN_NOTE: ${{ inputs.note }}
+      IN_REFS: ${{ inputs.refs }}
       IN_VIEWS: ${{ inputs.views }}
       IN_MODE: ${{ inputs.mode }}
       IN_CHAIN: ${{ inputs.chain }}
@@ -86,6 +103,8 @@ jobs:
           units="${IN_UNITS//,/ }"
           views="${IN_VIEWS// /}"
           [[ "$units" =~ ^[a-z\ ]*$ ]] || { echo "::error::units: lowercase names only"; exit 1; }
+          [[ "${IN_BUILDINGS//,/ }" =~ ^[a-z\ ]*$ ]] || { echo "::error::buildings: lowercase names only"; exit 1; }
+          [[ "$IN_REFS" =~ ^[A-Za-z0-9._/\ -]*$ ]] || { echo "::error::refs: repo paths separated by spaces"; exit 1; }
           [[ "$views" =~ ^[a-z,]+$ ]] || { echo "::error::views: use s,se,e,ne,n"; exit 1; }
           [[ "$IN_MODEL" =~ ^[A-Za-z0-9._-]*$ ]] || { echo "::error::model: bad id"; exit 1; }
           if [ "$IN_PUBLISH" = main ] && [ "$GITHUB_REF" != refs/heads/main ] && [ "$IN_DRY" != true ]; then
@@ -118,6 +137,11 @@ jobs:
           units="${IN_UNITS//,/ }"
           # shellcheck disable=SC2206  # validated above: lowercase words only
           [ -n "${units// /}" ] && args+=(--units $units)
+          buildings="${IN_BUILDINGS//,/ }"
+          # shellcheck disable=SC2206  # validated above: lowercase words only
+          [ -n "${buildings// /}" ] && args+=(--buildings $buildings)
+          [ -n "$IN_NOTE" ] && args+=(--note "$IN_NOTE")
+          for ref in $IN_REFS; do args+=(--ref "$ref"); done
           [ -n "$IN_MODEL" ] && args+=(--model "$IN_MODEL")
           [ "$IN_CHAIN" = true ] && args+=(--chain)
           [ "$IN_FORCE" = true ] && args+=(--force)
@@ -183,6 +207,12 @@ jobs:
             done
             echo "::error::could not push to main (branch protection? use publish=pull-request). The files are in the artifact."
             exit 1
+          elif [ "$IN_PUBLISH" = branch ]; then
+            branch="sprites/gen-${GITHUB_RUN_ID}"
+            git push origin "HEAD:refs/heads/$branch"
+            echo "pushed=branch" >> "$GITHUB_OUTPUT"
+            echo "branch=$branch" >> "$GITHUB_OUTPUT"
+            echo "New sheets are on branch \`$branch\` (not merged anywhere)." >> "$GITHUB_STEP_SUMMARY"
           else
             branch="sprites/gen-${GITHUB_RUN_ID}"
             git push origin "HEAD:refs/heads/$branch"
