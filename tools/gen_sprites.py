@@ -16,6 +16,10 @@ the index. Standard library only.
 The S (front) sheet is the character reference for the other views, so a unit
 without one only gets its S sheet per run, to be looked at before the rest is
 generated from it. `--chain` goes on to the other views straight away.
+`--buildings all` (or names such as townhall) does the building images; `--note`
+adds a fix or detail to every request and `--ref` an extra reference image.
+Where the key is injected by a proxy (a Network secret of the cloud
+environment), any non-empty GEMINI_API_KEY works, for example `proxy`.
 Exits 1 if any request failed (what worked is kept). The workflow
 .github/workflows/gen-sprites.yml runs this script from GitHub Actions.
 """
@@ -49,6 +53,28 @@ STYLE_UNIT = "soldier"  # its S sheet is the style reference for every unit
 # their art is generated and kept in assets/raw but not imported yet.
 WIDE_UNITS = {"rider", "ram"}
 
+# Buildings: slug -> (BuildingKind, footprint in tiles, aspect of the image).
+# Slugs match assets/sketches/building_<slug>.png; the table row in
+# sprite-status.md is the slug with spaces ("Town Hall" -> townhall).
+BUILDINGS = {
+    "townhall": ("TownHall", 3, "4:3"),
+    "house": ("House", 2, "4:3"),
+    "barracks": ("Barracks", 3, "4:3"),
+    "lumbercamp": ("LumberCamp", 2, "4:3"),
+    "mill": ("Mill", 2, "4:3"),
+    "miningcamp": ("MiningCamp", 2, "4:3"),
+    "smithy": ("Smithy", 2, "4:3"),
+    "stable": ("Stable", 3, "4:3"),
+    "siegeworkshop": ("SiegeWorkshop", 3, "4:3"),
+    "farm": ("Farm", 2, "1:1"),
+    "watchtower": ("Tower", 2, "3:4"),
+    "wall": ("Wall", 1, "21:9"),
+}
+# The name the skill's `building <name>` command knows each one by.
+BUILDING_NAMES = {"townhall": "town hall", "lumbercamp": "lumber camp",
+                  "miningcamp": "mining camp", "siegeworkshop": "siege workshop",
+                  "watchtower": "watch tower"}
+
 API = os.environ.get("GEMINI_API_BASE", "https://generativelanguage.googleapis.com/v1beta")
 # Current image models, checked against the Gemini API docs on 2026-12-16;
 # `--list-models` shows what your key can use. Override with --model or
@@ -74,6 +100,56 @@ def parse_status():
         }:
             table[cells[0].lower()] = dict(zip(VIEWS, cells[1:6]))
     return table
+
+
+def parse_buildings():
+    """{slug: symbol} from the buildings table of sprite-status.md."""
+    table, inside = {}, False
+    for line in STATUS.read_text(encoding="utf-8").splitlines():
+        if line.startswith("## Buildings"):
+            inside = True
+        elif line.startswith("## ") and inside:
+            break
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        slug = cells[0].lower().replace(" ", "")
+        if inside and len(cells) >= 2 and slug in BUILDINGS:
+            table[slug] = cells[1]
+    return table
+
+
+def set_building_status(slug, symbol, only_if=None):
+    lines = STATUS.read_text(encoding="utf-8").split("\n")
+    inside = False
+    for i, line in enumerate(lines):
+        if line.startswith("## Buildings"):
+            inside = True
+        elif line.startswith("## ") and inside:
+            break
+        parts = line.split("|")
+        if inside and len(parts) > 3 and parts[1].strip().lower().replace(" ", "") == slug:
+            if only_if is None or parts[2].strip() == only_if:
+                parts[2] = f" {symbol} "
+                lines[i] = "|".join(parts)
+            break
+    STATUS.write_text("\n".join(lines), encoding="utf-8")
+
+
+def register_building(slug):
+    """Adds the image to BUILDING_SHEETS in client/src/sheets.rs (idempotent)."""
+    path = f"../../../assets/units/building_{slug}.png"
+    text = SHEETS_RS.read_text(encoding="utf-8")
+    if path in text:
+        return False
+    entry = f'    (BuildingKind::{BUILDINGS[slug][0]}, include_bytes!("{path}")),\n'
+    start = text.index("pub const BUILDING_SHEETS")
+    empty = text.find("= &[];", start)
+    if 0 <= empty - start < 120:  # still the empty list on one line
+        text = text[:empty] + "= &[\n" + entry + "];" + text[empty + len("= &[];"):]
+    else:
+        end = text.index("\n];", start) + 1
+        text = text[:end] + entry + text[end:]
+    SHEETS_RS.write_text(text, encoding="utf-8")
+    return True
 
 
 def set_status(unit, view, symbol, only_if=None):
@@ -121,8 +197,21 @@ def skill_text():
 
 
 def png_part(path):
+    mime = "image/jpeg" if Path(path).suffix.lower() in (".jpg", ".jpeg") else "image/png"
     data = base64.b64encode(Path(path).read_bytes()).decode()
-    return {"inlineData": {"mimeType": "image/png", "data": data}}
+    return {"inlineData": {"mimeType": mime, "data": data}}
+
+
+def extra_parts(args):
+    """The free-text note and the extra reference images of this run."""
+    parts = []
+    for ref in args.ref:
+        parts += [{"text": f"Extra reference image ({Path(ref).name}), use it as the user says:"},
+                  png_part(ref)]
+    if args.note:
+        parts.append({"text": "Extra instructions and corrections for this request "
+                              "(apply them, everything else stays as the rules say):\n" + args.note})
+    return parts
 
 
 def refs(unit, view_known_s):
@@ -142,6 +231,20 @@ def refs(unit, view_known_s):
     if sketch.exists():
         parts += [
             {"text": f"Sketch of the {unit} (shape and equipment only):"},
+            png_part(sketch),
+        ]
+    return parts
+
+
+def building_refs(slug):
+    parts = [
+        {"text": "Style reference, soldier_s.png (the soldier seen from the front):"},
+        png_part(RAW / f"{STYLE_UNIT}_s.png"),
+    ]
+    sketch = SKETCHES / f"building_{slug}.png"
+    if sketch.exists():
+        parts += [
+            {"text": f"Sketch of the {BUILDING_NAMES.get(slug, slug)} (shape, proportions and details):"},
             png_part(sketch),
         ]
     return parts
@@ -264,9 +367,10 @@ def to_png(data, mime, out):
 
 
 def plan(args, status):
-    """Ordered list of jobs: ('base', unit) / ('sheet', unit, view) / ('grid', unit, [views])."""
+    """Ordered list of jobs: ('base', unit) / ('sheet', unit, view) /
+    ('grid', unit, [views]) / ('building', slug)."""
     jobs = []
-    units = args.units or list(status)
+    units = args.units or ([] if args.buildings else list(status))
     for unit in units:
         if unit not in status:
             sys.exit(f"unknown unit {unit!r}; known: {', '.join(status)}")
@@ -288,10 +392,21 @@ def plan(args, status):
             jobs.append(("grid", unit, todo))
         else:
             jobs += [("sheet", unit, v) for v in todo]
+    if args.buildings:
+        have = parse_buildings()
+        slugs = list(BUILDINGS) if args.buildings == ["all"] else args.buildings
+        for slug in slugs:
+            if slug not in BUILDINGS:
+                sys.exit(f"unknown building {slug!r}; known: {', '.join(BUILDINGS)}")
+            exists = have.get(slug, "⬜") != "⬜" or (RAW / f"building_{slug}.png").exists()
+            if args.force or not exists:
+                jobs.append(("building", slug))
     return jobs
 
 
 def describe(job):
+    if job[0] == "building":
+        return f"building {BUILDING_NAMES.get(job[1], job[1])}"
     if job[0] == "base":
         return f"base {job[1]}"
     if job[0] == "sheet":
@@ -327,6 +442,20 @@ def finish_sheet(args, unit, view, report):
     report.append((unit, view, "imported" + (" - CHECK: " + warn[0].strip() if warn else "")))
 
 
+def finish_building(args, slug, report):
+    raw = RAW / f"building_{slug}.png"
+    if args.raw_only:
+        set_building_status(slug, "🎨", only_if="⬜")
+        report.append((slug, "image", "raw saved"))
+        return
+    warn = run_importer(args, raw, UNITS / f"building_{slug}.png",
+                        ["--building", str(BUILDINGS[slug][1])])
+    register_building(slug)
+    set_building_status(slug, "✅")
+    note = " - CHECK MILL_HUB in art.rs against the new art" if slug == "mill" else ""
+    report.append((slug, "image", "imported" + note + (" - CHECK: " + warn[0].strip() if warn else "")))
+
+
 def execute(args, key, jobs):
     gen = Generator(args, key)
     report = []
@@ -334,8 +463,15 @@ def execute(args, key, jobs):
         kind, unit = job[0], job[1]
         print(f"[{n}/{len(jobs)}] {describe(job)}")
         try:
+            if kind == "building":
+                parts = building_refs(unit) + [{"text": describe(job)}] + extra_parts(args)
+                data, mime = gen.image(parts, args.aspect or BUILDINGS[unit][2])
+                to_png(data, mime, RAW / f"building_{unit}.png")
+                print(f"    saved assets/raw/building_{unit}.png")
+                finish_building(args, unit, report)
+                continue
             has_s = kind != "base"
-            parts = refs(unit, has_s) + [{"text": describe(job)}]
+            parts = refs(unit, has_s) + [{"text": describe(job)}] + extra_parts(args)
             if kind == "grid":
                 aspect = args.aspect or GRID_ASPECT.get(len(job[2]), "1:1")
             else:
@@ -360,7 +496,7 @@ def execute(args, key, jobs):
                 finish_sheet(args, unit, view, report)
         except (ApiError, RuntimeError, OSError) as e:
             print(f"    FAILED: {e}")
-            report.append((unit, "/".join(job[2:]) or "s", f"FAILED: {str(e)[:120]}"))
+            report.append((unit, "image" if kind == "building" else "/".join(job[2:]) or "s", f"FAILED: {str(e)[:120]}"))
     return report
 
 
@@ -371,6 +507,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--units", nargs="+", metavar="UNIT", help="only these units (default: every unit with missing sheets)")
     ap.add_argument("--views", default=",".join(VIEWS), help="views to generate, comma separated (default: all)")
+    ap.add_argument("--buildings", nargs="+", metavar="NAME",
+                    help="building images to make (slug like townhall, or 'all' for every missing one); alone, no units")
+    ap.add_argument("--note", default="", help="free text added to every request: a fix, a detail to change")
+    ap.add_argument("--ref", action="append", default=[], metavar="PATH",
+                    help="extra reference image from the repo (repeatable), e.g. assets/raw/archer_s.png")
     ap.add_argument("--mode", choices=["sheet", "grid"], default="sheet",
                     help="sheet: one request per view (default); grid: one request per unit with a row per view")
     ap.add_argument("--chain", action="store_true", help="also make the other views right after a unit's S sheet")
@@ -385,6 +526,12 @@ def main():
     args = ap.parse_args()
     args.views = [v.strip().lower() for v in args.views.split(",") if v.strip()]
     args.units = [u.lower() for u in args.units or []]
+    args.buildings = [b.lower().replace(" ", "") for b in args.buildings or []]
+    for i, ref in enumerate(args.ref):
+        path = (ROOT / ref).resolve()
+        if ROOT not in path.parents or not path.is_file() or path.suffix.lower() not in (".png", ".jpg", ".jpeg"):
+            sys.exit(f"--ref {ref!r}: must be a png/jpg file inside the repo")
+        args.ref[i] = path
     bad = [v for v in args.views if v not in VIEWS]
     if bad:
         sys.exit(f"unknown view(s) {bad}; use {','.join(VIEWS)}")
@@ -415,6 +562,8 @@ def main():
         return
 
     report = execute(args, key, jobs)
+    if shutil.which("cargo"):  # keep the sheets.rs entries rustfmt-clean
+        subprocess.run(["cargo", "fmt", "--all"], cwd=ROOT, check=False)
     print("\nSummary")
     for unit, view, what in report:
         print(f"  {unit:8} {view:10} {what}")
