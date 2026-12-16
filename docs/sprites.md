@@ -1,5 +1,11 @@
 # Unit sprite sheets
 
+> **Legacy.** Sprites are now made by the 3D pipeline ([`sprite-pipeline.md`](sprite-pipeline.md)).
+> The raw Gemini sheets that used to live in `assets/raw/` were removed from the
+> working tree (they are still in git history, last present at `45df4bf`); this file
+> and `tools/gen_sprites.py` describe the old image-model workflow and need
+> them back to run (`git checkout 45df4bf -- assets/raw`).
+
 Painted units (`client/src/art.rs`) can be replaced, one unit at a time, by
 sprite sheets drawn by hand or with an image model. This file is the spec for
 those sheets and the prompts used to make them. What exists and what is
