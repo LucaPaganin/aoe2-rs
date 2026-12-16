@@ -1484,14 +1484,14 @@ mod tests {
         img.export_png(path);
     }
 
-    /// Writes the painted art (player 0) to `target/sketches/` as shape
+    /// Writes the painted art (player 0) to `assets/sketches/` as shape
     /// references for generated sprites: `unit_<kind>.png` with the 4 walk
     /// frames, `building_<kind>.png` with one building. Run with
     /// `cargo test -p realms-client --release dump_sketches -- --ignored`.
     #[test]
     #[ignore]
     fn dump_sketches() {
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/sketches");
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/sketches");
         std::fs::create_dir_all(dir).unwrap();
         let pc = player_rgb(0);
         let file = |kind: &str, name: &str| {

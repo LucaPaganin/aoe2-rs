@@ -68,6 +68,10 @@ resolution (64 px per tile) and packs it in the atlas.
 
 ## Prompts (Nano Banana / Gemini image)
 
+The Gemini skill used day to day is [`gemini-skill.md`](gemini-skill.md)
+(paste it into a Gemini skill, attach `assets/raw/soldier_s.png`). The
+per-view prompts below are the same rules in long form.
+
 Attach the existing front sheet (`assets/raw/soldier_s.png`, the original with the
 magenta background) as the reference image every time, and generate one view
 per request. Regenerate until the figure matches the reference in size and
@@ -103,7 +107,7 @@ Shape references (the painted sprites, upscaled on white) live in
 `assets/sketches/`: `unit_<kind>.png` with the 4 walk frames and
 `building_<kind>.png`. Regenerate them after changing a painter with
 `cargo test -p realms-client --release dump_sketches -- --ignored` (writes
-`target/sketches/`, copy the files over). Generate the front (`s`) sheet of a
+straight into `assets/sketches/`). Generate the front (`s`) sheet of a
 new unit from its sketch plus the soldier sheet as style reference, then the
 other views from that front sheet.
 
