@@ -989,6 +989,16 @@ async fn main() {
         .iter()
         .find_map(|a| a.parse().ok())
         .unwrap_or_else(|| macroquad::miniquad::date::now() as u64);
+    // `--export-reference DIR`: write the procedural sprites as pose/silhouette
+    // reference sheets (for generated art) and quit.
+    if let Some(i) = args.iter().position(|a| a == "--export-reference") {
+        let dir = args.get(i + 1).map(String::as_str).unwrap_or("reference");
+        match art::export_reference(dir) {
+            Ok(files) => println!("wrote {} reference sheets to {dir}", files.len()),
+            Err(e) => eprintln!("export failed: {e}"),
+        }
+        return;
+    }
     let spectate = args.iter().any(|a| a == "--spectate");
     let value = |flag: &str| {
         args.iter()

@@ -1387,3 +1387,78 @@ fn paint_ram(pc: C, frame: u8) -> Canvas {
     }
     c
 }
+
+// ---------------------------------------------------------------------------
+// Reference export (for AI-assisted sprite generation)
+// ---------------------------------------------------------------------------
+
+/// Chroma-key background of the exported reference sheets (#FF00FF).
+const KEY: [u8; 3] = [255, 0, 255];
+
+/// Lays canvases side by side on a flat key-colour background, scaled up by
+/// `scale` with nearest-neighbour so silhouettes stay crisp.
+fn reference_sheet(canvases: Vec<Canvas>, scale: usize, pad: usize) -> Image {
+    let frames: Vec<_> = canvases.into_iter().map(Canvas::into_rgba8).collect();
+    let cell_w = frames.iter().map(|f| f.0).max().unwrap_or(1);
+    let cell_h = frames.iter().map(|f| f.1).max().unwrap_or(1);
+    let (w, h) = (
+        (cell_w * frames.len() + pad * (frames.len() + 1)) * scale,
+        (cell_h + 2 * pad) * scale,
+    );
+    let mut bytes = Vec::with_capacity(w * h * 4);
+    for _ in 0..w * h {
+        bytes.extend_from_slice(&[KEY[0], KEY[1], KEY[2], 255]);
+    }
+    for (i, (fw, fh, px)) in frames.iter().enumerate() {
+        // Bottom-align and centre each frame in its cell, like feet on ground.
+        let ox = pad + i * (cell_w + pad) + (cell_w - fw) / 2;
+        let oy = pad + cell_h - fh;
+        for y in 0..*fh {
+            for x in 0..*fw {
+                // Canvas rows are stored bottom-up; flip to image order.
+                let s = ((fh - 1 - y) * fw + x) * 4;
+                let a = px[s + 3] as f32 / 255.0;
+                if a == 0.0 {
+                    continue;
+                }
+                for sy in 0..scale {
+                    for sx in 0..scale {
+                        let d = (((oy + y) * scale + sy) * w + (ox + x) * scale + sx) * 4;
+                        for c in 0..3 {
+                            let v = px[s + c] as f32 * a + KEY[c] as f32 * (1.0 - a);
+                            bytes[d + c] = v as u8;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Image {
+        bytes,
+        width: w as u16,
+        height: h as u16,
+    }
+}
+
+/// Writes reference sheets of the current procedural sprites to `dir`:
+/// one sheet per unit with its walk frames side by side, one per building.
+/// They serve as pose and silhouette guides for generated art.
+pub fn export_reference(dir: &str) -> std::io::Result<Vec<String>> {
+    std::fs::create_dir_all(dir)?;
+    let pc = player_rgb(0);
+    let mut written = Vec::new();
+    for kind in UnitKind::ALL {
+        let frames = (0..WALK_FRAMES)
+            .map(|f| paint_unit(kind, pc, f).0)
+            .collect();
+        let path = format!("{dir}/unit_{kind:?}_walk.png").to_lowercase();
+        reference_sheet(frames, 6, 6).export_png(&path);
+        written.push(path);
+    }
+    for kind in BuildingKind::ALL {
+        let path = format!("{dir}/building_{kind:?}.png").to_lowercase();
+        reference_sheet(vec![paint_building(kind, pc).0], 3, 8).export_png(&path);
+        written.push(path);
+    }
+    Ok(written)
+}
