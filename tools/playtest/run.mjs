@@ -212,6 +212,8 @@ async function main() {
   g.scenario = scenario;
   g.load = async (query) => {
     await page.goto(base + (base.includes("?") ? "&" : "?") + query);
+    // A mouse at (0,0) scrolls the camera to the corner (edge scrolling).
+    await g.mouseToCentre();
     await page.waitForFunction(() => window.__pt.firstFrame !== null, null, { timeout: 60000 });
   };
   g.waitFrames = (n) =>
@@ -224,6 +226,7 @@ async function main() {
     await scenario.script(g);
   } else {
     await page.goto(url);
+    await g.mouseToCentre();
     await scenario.script(g);
   }
 

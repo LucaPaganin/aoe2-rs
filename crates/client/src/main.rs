@@ -155,6 +155,9 @@ pub struct Game {
     pub perf: perf::Perf,
     /// Facings held fixed by a showcase scene (see `scene`); empty in a game.
     pub pins: Vec<(EntityId, u8)>,
+    /// The browser reports no mouse position until the mouse first moves, so
+    /// it reads (0, 0): edge scrolling must wait for a real position.
+    mouse_live: bool,
     acc: f32,
     last_middle: Option<Vec2>,
 }
@@ -206,6 +209,7 @@ impl Game {
             reveal_all: spectate,
             perf: perf::Perf::default(),
             pins: Vec::new(),
+            mouse_live: false,
             acc: 0.0,
             last_middle: None,
         }
@@ -853,17 +857,23 @@ impl Game {
     fn update_camera(&mut self, dt: f32) {
         let speed = 900.0 * dt;
         let (mx, my) = mouse_position();
+        self.mouse_live |= (mx, my) != (0.0, 0.0);
+        let edge = self.mouse_live;
         let mut d = vec2(0.0, 0.0);
-        if is_key_down(KeyCode::Left) || (0.0..=3.0).contains(&mx) {
+        if is_key_down(KeyCode::Left) || (edge && (0.0..=3.0).contains(&mx)) {
             d.x -= speed;
         }
-        if is_key_down(KeyCode::Right) || (mx >= screen_width() - 3.0 && mx <= screen_width()) {
+        if is_key_down(KeyCode::Right)
+            || (edge && mx >= screen_width() - 3.0 && mx <= screen_width())
+        {
             d.x += speed;
         }
-        if is_key_down(KeyCode::Up) || (0.0..=3.0).contains(&my) {
+        if is_key_down(KeyCode::Up) || (edge && (0.0..=3.0).contains(&my)) {
             d.y -= speed;
         }
-        if is_key_down(KeyCode::Down) || (my >= screen_height() - 3.0 && my <= screen_height()) {
+        if is_key_down(KeyCode::Down)
+            || (edge && my >= screen_height() - 3.0 && my <= screen_height())
+        {
             d.y += speed;
         }
         self.cam.offset += d;

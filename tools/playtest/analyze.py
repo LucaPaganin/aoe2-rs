@@ -153,9 +153,9 @@ def analyze_assets(assets, ppu, add):
             rows.append({"kind": kind, "view": view, "n_frames": len(frames),
                          **{k: float(np.mean([m[k] for m in ok])) for k in ("height_tiles", "luma", "sat", "team_share", "edge")},
                          "clipped": any(m["clipped"] for m in ok)})
-            for i, m in enumerate(frames):
-                if m and m["clipped"]:
-                    add("warn", "sprites", f"{kind}_{view} frame {i}: touches the cell border (clipped?)")
+            clipped = [str(i) for i, m in enumerate(frames) if m and m["clipped"]]
+            if clipped:
+                add("warn", "sprites", f"{kind}_{view}: frames {','.join(clipped)} touch the cell border (parts may be cut off)")
             if len(ok) >= 2:
                 hs = [m["height_tiles"] for m in ok]
                 pose_rows.append({"kind": kind, "view": view, "height_swing": (max(hs) - min(hs)) / max(np.mean(hs), 1e-6)})
