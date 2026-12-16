@@ -17,11 +17,31 @@ West views (SW, W, NW) are mirrors and are never generated.
 | Rider   | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | Wider than a foot unit: needs a bigger import cell. |
 | Ram     | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | Wider than a foot unit: needs a bigger import cell; wheels roll instead of steps. |
 
-Order of work for a unit: generate S from its sketch (`dump_unit_sketches`),
+Order of work for a unit: generate S from its sketch (`assets/sketches/`),
 then SE, E, NE, N from that S sheet.
+
+## Buildings
+
+One image per building, no views (see "Buildings" in `sprites.md`). Sketches
+in `assets/sketches/building_*.png`. The game cannot load them yet.
+
+| Building       | Image | Notes |
+|----------------|-------|-------|
+| Town Hall      | ⬜ | |
+| House          | ⬜ | |
+| Barracks       | ⬜ | |
+| Lumber Camp    | ⬜ | |
+| Mill           | ⬜ | Without the sails: the client draws them rotating. |
+| Mining Camp    | ⬜ | |
+| Smithy         | ⬜ | |
+| Stable         | ⬜ | |
+| Siege Workshop | ⬜ | |
+| Farm           | ⬜ | |
+| Watch Tower    | ⬜ | |
+| Wall           | ⬜ | |
 
 ## Later
 
 Not planned yet, listed so they are not forgotten: attack and gather poses
-(today they are rotations of the walk frame), death frames, buildings,
-resource nodes.
+(today they are rotations of the walk frame), death frames, resource
+nodes.

@@ -45,7 +45,8 @@ crates/client/   realms-client: macroquad window, camera, input, rendering, HUD
                    watching the world; the sim knows nothing about them)
   src/platform.rs  desktop vs browser: launch options (CLI or URL query), saves
                    (files or localStorage)
-assets/          raw/ (original generated art) and units/ (imported sheets)
+assets/          raw/ (original generated art), units/ (imported sheets),
+                 sketches/ (painted art exported as references, dump_sketches)
 web/             browser build: index.html, realms.js (JS side of platform.rs),
                  build.sh → web/dist; published by .github/workflows/pages.yml
 ```
