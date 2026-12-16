@@ -87,6 +87,22 @@ python3 tools/gen_sprites.py               # after checking them: the other view
 python3 tools/gen_sprites.py --units archer --views ne --force   # redo one sheet
 ```
 
+**From GitHub, no local setup** (`.github/workflows/gen-sprites.yml`). It runs
+the same script on a GitHub runner. One-time setup: repository Settings →
+Secrets and variables → Actions → New repository secret, name
+`GEMINI_API_KEY`, value the key from Google AI Studio. Then Actions →
+"Generate sprites" → Run workflow, with the same options as the script:
+units, views, mode (`sheet` or `grid`), chain, force, size, model, and
+`dry_run` to only list the requests. `publish` chooses where the result goes:
+`main` commits the new sheets straight to main (only after `cargo fmt` and the
+client tests pass on them), `pull-request` opens a PR to look at them first.
+The run page shows the script's summary, and the new files are also kept as an
+artifact for 30 days. A run with some failed requests still publishes the
+sheets that worked and then ends red. Because pushes made with the workflow
+token do not start other workflows, it asks for the web demo build itself;
+CI does not run on those commits (the workflow ran fmt and the client tests
+already). If main is protected against pushes, use `pull-request`.
+
 Useful flags: `--mode grid` (one request per unit with a row per view, like
 `sheets` below), `--chain` (go on with the other views right after the S
 sheet), `--raw-only` (stop at `assets/raw/`), `--model`, `--size 1K|2K|4K`,
