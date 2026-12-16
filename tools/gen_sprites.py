@@ -50,9 +50,11 @@ SHEETS_RS = ROOT / "crates/client/src/sheets.rs"
 VIEWS = ["s", "se", "e", "ne", "n"]
 GRID_VIEWS = ["se", "e", "ne", "n"]
 STYLE_UNIT = "soldier"  # its S sheet is the style reference for every unit
-# The importer's 160 px cell is too small for these (see docs/sprite-status.md):
-# their art is generated and kept in assets/raw but not imported yet.
-WIDE_UNITS = {"rider", "ram"}
+# The importer's default 160 px cell is too small for these: they are imported
+# with a bigger cell and their own figure height (`import_sheet --cell --height`);
+# the client reads the cell size from the sheet.
+BIG_CELL = {"rider": (224, 150), "ram": (224, 125)}  # unit: (cell px, height px)
+WIDE_UNITS = set(BIG_CELL)
 
 # Buildings: slug -> (BuildingKind, footprint in tiles, aspect of the image).
 # Slugs match assets/sketches/building_<slug>.png; the table row in
@@ -429,15 +431,15 @@ def run_importer(args, raw, out, extra=()):
 
 def finish_sheet(args, unit, view, report):
     """Import + register + index for a raw sheet that is on disk."""
-    if unit in WIDE_UNITS:
-        set_status(unit, view, "🎨", only_if="⬜")
-        report.append((unit, view, "raw only (needs a bigger import cell)"))
-        return
     if args.raw_only:
         set_status(unit, view, "🎨", only_if="⬜")
         report.append((unit, view, "raw saved"))
         return
-    warn = run_importer(args, RAW / f"{unit}_{view}.png", UNITS / f"{unit}_{view}.png")
+    extra = []
+    if unit in BIG_CELL:
+        cell, height = BIG_CELL[unit]
+        extra = ["--cell", str(cell), "--height", str(height)]
+    warn = run_importer(args, RAW / f"{unit}_{view}.png", UNITS / f"{unit}_{view}.png", extra)
     register_sheet(unit, view)
     set_status(unit, view, "✅")
     report.append((unit, view, "imported" + (" - CHECK: " + warn[0].strip() if warn else "")))

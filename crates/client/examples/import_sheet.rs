@@ -8,10 +8,12 @@
 //!
 //! Input: one row of walk frames, any size, on a flat chroma-key background
 //! (magenta `#FF00FF` by default; the key is sampled from the corners).
-//! Output: RGBA PNG with `frames` cells of `CELL`×`CELL` px side by side
-//! (128 px per tile). In every cell the figure is scaled to `height` px, its
-//! lowest pixel (the planted foot) sits on row `FOOT_Y` and its head is
-//! centred on `CELL / 2`. See `docs/sprites.md` for the full spec.
+//! Output: RGBA PNG with `frames` cells of `cell`×`cell` px side by side
+//! (128 px per tile; `cell` is 160 unless `--cell` says otherwise, for units
+//! wider than a foot soldier: the client reads the cell size from the sheet's
+//! height). In every cell the figure is scaled to `height` px, its lowest pixel
+//! (the planted foot) sits on row `foot_y(cell)` and its head is centred on
+//! `cell / 2`. See `docs/sprites.md` for the full spec.
 //!
 //! **Grid mode** (`--rows se,e,ne,n`): the input holds one strip per view,
 //! stacked top to bottom in the order given (the image `sheets <unit>` makes
@@ -30,13 +32,19 @@
 
 use macroquad::texture::Image;
 
+/// Default cell size; the planted foot sits at 37/40 of the cell height
+/// (row 148 of 160), the same rule `client/src/sheets.rs` applies.
 const CELL: usize = 160;
-const FOOT_Y: usize = 148;
+
+fn foot_y(cell: usize) -> usize {
+    cell * 37 / 40
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut frames = 4usize;
     let mut height = 112.0f32;
+    let mut cell = CELL;
     let mut rows: Vec<String> = Vec::new();
     let mut save_bands: Option<String> = None;
     let mut building: Option<usize> = None;
@@ -46,6 +54,7 @@ fn main() {
         match a.as_str() {
             "--frames" => frames = it.next().and_then(|v| v.parse().ok()).expect("--frames N"),
             "--height" => height = it.next().and_then(|v| v.parse().ok()).expect("--height PX"),
+            "--cell" => cell = it.next().and_then(|v| v.parse().ok()).expect("--cell PX"),
             "--rows" => {
                 let v = it.next().expect("--rows view,view,...");
                 rows = v.split(',').map(|r| r.trim().to_lowercase()).collect();
@@ -63,13 +72,17 @@ fn main() {
     }
     let [input, output] = files.as_slice() else {
         eprintln!(
-            "usage: import_sheet <raw.png> <out.png> [--frames N] [--height PX]\n       \
+            "usage: import_sheet <raw.png> <out.png> [--frames N] [--height PX] [--cell PX]\n       \
              import_sheet <grid.png> <out_{{view}}.png> --rows se,e,ne,n [--save-bands raw_{{view}}.png]\n       \
              import_sheet <building.png> <out.png> --building SIZE"
         );
         std::process::exit(2);
     };
 
+    assert!(
+        cell.is_multiple_of(8) && cell >= 96,
+        "--cell must be a multiple of 8, at least 96"
+    );
     let bytes = std::fs::read(input).expect("cannot read input");
     let img = Image::from_file_with_format(&bytes, None).expect("cannot decode input");
     let (w, h) = (img.width as usize, img.height as usize);
@@ -92,7 +105,7 @@ fn main() {
         return;
     }
     if rows.is_empty() {
-        import_strip(&keyed, w, h, frames, height, output);
+        import_strip(&keyed, w, h, frames, height, cell, output);
         return;
     }
     assert!(
@@ -114,13 +127,22 @@ fn main() {
             y1 - y0,
             frames,
             height,
+            cell,
             &output.replace("{view}", view),
         );
     }
 }
 
 /// Normalizes one keyed strip of `frames` figures and writes the sheet.
-fn import_strip(keyed: &[[f32; 4]], w: usize, h: usize, frames: usize, height: f32, output: &str) {
+fn import_strip(
+    keyed: &[[f32; 4]],
+    w: usize,
+    h: usize,
+    frames: usize,
+    height: f32,
+    cell: usize,
+    output: &str,
+) {
     let spans = find_frames(keyed, w, h, frames);
     // One scale for the whole strip so the frames stay consistent.
     let boxes: Vec<_> = spans
@@ -133,9 +155,9 @@ fn import_strip(keyed: &[[f32; 4]], w: usize, h: usize, frames: usize, height: f
         eprintln!("warning: input is smaller than the target, it will be upscaled ({scale:.2}x)");
     }
 
-    let out_w = CELL * frames;
-    let mut out = vec![[0.0f32; 4]; out_w * CELL];
-    let mut weight = vec![0.0f32; out_w * CELL];
+    let out_w = cell * frames;
+    let mut out = vec![[0.0f32; 4]; out_w * cell];
+    let mut weight = vec![0.0f32; out_w * cell];
     for (i, (&(x0, x1), b)) in spans.iter().zip(&boxes).enumerate() {
         // Horizontal anchor: centre of mass of the head (top 35 % of the figure).
         let head_y1 = b.1 + ((b.3 - b.1) as f32 * 0.35) as usize;
@@ -160,12 +182,12 @@ fn import_strip(keyed: &[[f32; 4]], w: usize, h: usize, frames: usize, height: f
                 if p[3] <= 0.0 {
                     continue;
                 }
-                let ox = (CELL / 2) as f32 + (x as f32 + 0.5 - cx) * scale;
-                let oy = FOOT_Y as f32 + (y as f32 + 0.5 - foot) * scale;
-                if ox < 0.0 || oy < 0.0 || ox >= CELL as f32 || oy >= CELL as f32 {
+                let ox = (cell / 2) as f32 + (x as f32 + 0.5 - cx) * scale;
+                let oy = foot_y(cell) as f32 + (y as f32 + 0.5 - foot) * scale;
+                if ox < 0.0 || oy < 0.0 || ox >= cell as f32 || oy >= cell as f32 {
                     continue;
                 }
-                let o = oy as usize * out_w + i * CELL + ox as usize;
+                let o = oy as usize * out_w + i * cell + ox as usize;
                 for c in 0..3 {
                     out[o][c] += p[c] * p[3];
                 }
@@ -175,8 +197,8 @@ fn import_strip(keyed: &[[f32; 4]], w: usize, h: usize, frames: usize, height: f
         }
     }
     let px = resolve(&out, &weight);
-    write_png(output, out_w, CELL, &px);
-    println!("{output}: {frames} frames, {out_w}x{CELL}, scale {scale:.3}");
+    write_png(output, out_w, cell, &px);
+    println!("{output}: {frames} frames, {out_w}x{cell}, scale {scale:.3}");
 }
 
 /// Normalizes one keyed building image (see "Building mode" above).
@@ -299,7 +321,7 @@ fn chroma_key(src: &[[f32; 4]], w: usize, h: usize) -> Vec<[f32; 4]> {
 }
 
 /// Splits the strip into `frames` horizontal spans of non-empty columns.
-/// Falls back to equal cells when the gaps do not give the expected count.
+/// Falls back to cutting at the emptiest columns when the gaps do not give the expected count.
 fn find_frames(px: &[[f32; 4]], w: usize, h: usize, frames: usize) -> Vec<(usize, usize)> {
     let used: Vec<bool> = (0..w)
         .map(|x| (0..h).any(|y| px[y * w + x][3] > 0.5))
@@ -341,13 +363,28 @@ fn find_frames(px: &[[f32; 4]], w: usize, h: usize, frames: usize) -> Vec<(usize
         }
         out
     } else {
+        // Figures touch (a horse's head against the next frame's lance): cut
+        // each boundary at the emptiest column within a third of a cell of
+        // the equal-cell position.
+        let cell_w = w / frames;
+        let ink = |x: usize| (0..h).filter(|&y| px[y * w + x][3] > 0.5).count();
+        let mut cuts = vec![0usize];
+        for i in 1..frames {
+            let mid = i * cell_w;
+            let (lo, hi) = (mid - cell_w / 3, mid + cell_w / 3);
+            // Ties go to the column nearest the equal-cell position.
+            let best = (lo..hi)
+                .min_by_key(|&x| (ink(x), x.abs_diff(mid)))
+                .unwrap_or(mid);
+            cuts.push(best);
+        }
+        cuts.push(w);
         eprintln!(
-            "warning: found {} figures, expected {frames}; splitting into equal cells",
-            spans.len()
+            "warning: found {} figures, expected {frames}; cutting at the emptiest columns {:?}",
+            spans.len(),
+            &cuts[1..frames]
         );
-        (0..frames)
-            .map(|i| (i * w / frames, (i + 1) * w / frames))
-            .collect()
+        cuts.windows(2).map(|c| (c[0], c[1])).collect()
     }
 }
 

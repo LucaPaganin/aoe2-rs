@@ -13,10 +13,10 @@ West views (SW, W, NW) are mirrors and are never generated.
 |---------|----|----|----|----|----|-------|
 | Soldier | ✅ | ✅ | ✅ | ✅ | ✅ | Front sheet is the style reference for every unit. |
 | Worker  | ✅ | ✅ | ✅ | ✅ | ✅ | Second version (brown trousers, rolled sleeves); replaced the first S/SE/E. |
-| Pikeman | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | |
+| Pikeman | ✅ | ✅ | ✅ | ✅ | ✅ | |
 | Archer  | ✅ | ✅ | ✅ | ✅ | ✅ | SE and NE regenerated with the Gemini API (NE is now a three-quarter back view, distinct from N). |
-| Rider   | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | Wider than a foot unit: needs a bigger import cell. |
-| Ram     | ⬜ | ⬜ | ⬜ | ⬜ | ⬜ | Wider than a foot unit: needs a bigger import cell; wheels roll instead of steps. |
+| Rider   | ✅ | ✅ | ✅ | ✅ | ✅ | 224 px cell, figure 150 px (`BIG_CELL` in `tools/gen_sprites.py`, `import_sheet --cell 224 --height 150`). |
+| Ram     | ✅ | ✅ | ✅ | ⬜ | ⬜ | 224 px cell, figure 125 px. NE and N to redo: the model drew the iron head towards the camera again (twice, even with a note asking for the rear view), so the client falls back to the nearest view. Wheels roll instead of steps. |
 
 Order of work for a unit: generate S from its sketch (`assets/sketches/`),
 then SE, E, NE, N from that S sheet.

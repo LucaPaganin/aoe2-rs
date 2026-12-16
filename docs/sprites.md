@@ -55,7 +55,10 @@ image keeps plenty of detail and the repo small). The tool keys out the magenta 
 figures, scales them all by one factor so the tallest is 104 px, and writes a
 640×160 RGBA PNG: four 160×160 cells at 128 px per tile, the planted foot on
 row 148 and the head centred in the cell. Options: `--frames N`,
-`--height PX`.
+`--height PX`, `--cell PX` (default 160; the rider and the ram use 224 with
+their own `--height`; the foot row is always 37/40 of the cell and the client
+reads the cell size from the sheet's height). When the figures of a strip touch
+the importer cuts the strip at the emptiest columns instead of evenly.
 
 Then add the sheet to `SHEETS` in `client/src/sheets.rs`:
 
@@ -115,8 +118,8 @@ Useful flags: `--buildings all|NAME...` (the building images, imported with
 their footprint; check the mill's hub afterwards), `--note TEXT`, `--ref PATH`,
 `--mode grid` (one request per unit with a row per view, like `sheets` below), `--chain` (go on with the other views right after the S
 sheet), `--raw-only` (stop at `assets/raw/`), `--model`, `--size 1K|2K|4K`,
-`--list-models`. The rider and the ram are generated but not imported until
-the importer has a bigger cell. The model id is the one in the Gemini API docs
+`--list-models`. The rider and the ram are wider than a foot unit and are
+imported with a bigger cell (`BIG_CELL` in the script). The model id is the one in the Gemini API docs
 today (`gemini-3.1-flash-image`); if Google renames it, pass `--model` or set
 `GEMINI_IMAGE_MODEL`.
 

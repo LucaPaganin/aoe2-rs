@@ -373,11 +373,11 @@ impl Art {
                 buildings.insert((kind, player), sprite);
             }
             for &(kind, view, png) in sheets::SHEETS {
-                let half = sheets::CELL / 2;
-                let size = sheets::CELL as f32 / sheets::SHEET_PPU;
+                let (cell, frames) = sheets::frames(png, player);
+                let half = cell / 2;
+                let size = cell as f32 / sheets::SHEET_PPU;
                 // Anchor a bit above the feet, like the painted units.
-                let (ax, ay) = (size / 2.0, sheets::FOOT_Y / sheets::SHEET_PPU - 0.12);
-                let frames = sheets::frames(png, player);
+                let (ax, ay) = (size / 2.0, sheets::foot_y(cell) / sheets::SHEET_PPU - 0.12);
                 sheet_frames.insert((kind, view), frames.len() as u8);
                 for (frame, px) in frames.iter().enumerate() {
                     let sprite = p.place(half, half, px, size, size, ax, ay);

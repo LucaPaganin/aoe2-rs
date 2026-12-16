@@ -2,7 +2,7 @@
 //! painters in `art.rs` where they exist. Format and pipeline: `docs/sprites.md`.
 //!
 //! Sheets are normalized by `examples/import_sheet.rs`: one row of walk
-//! frames, `CELL`×`CELL` px cells at `SHEET_PPU`, feet on row `FOOT_Y`,
+//! frames, square cells (`CELL` px, or bigger for wide units) at `SHEET_PPU`, feet on row `foot_y(cell)`,
 //! team colour painted as saturated blue. They are embedded in the binary
 //! (`include_bytes!`) so the browser build needs no file access.
 
@@ -14,7 +14,6 @@ use crate::art::{player_rgb, C};
 /// Sheet pixels per tile (the atlas uses `art::PPU`, half of this).
 pub const SHEET_PPU: f32 = 128.0;
 pub const CELL: usize = 160;
-pub const FOOT_Y: f32 = 148.0;
 
 /// The five drawn views; the three west-facing ones are mirrors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -122,6 +121,71 @@ pub const SHEETS: &[(UnitKind, View, &[u8])] = &[
         View::SE,
         include_bytes!("../../../assets/units/archer_se.png"),
     ),
+    (
+        UnitKind::Pikeman,
+        View::S,
+        include_bytes!("../../../assets/units/pikeman_s.png"),
+    ),
+    (
+        UnitKind::Pikeman,
+        View::SE,
+        include_bytes!("../../../assets/units/pikeman_se.png"),
+    ),
+    (
+        UnitKind::Pikeman,
+        View::E,
+        include_bytes!("../../../assets/units/pikeman_e.png"),
+    ),
+    (
+        UnitKind::Pikeman,
+        View::NE,
+        include_bytes!("../../../assets/units/pikeman_ne.png"),
+    ),
+    (
+        UnitKind::Pikeman,
+        View::N,
+        include_bytes!("../../../assets/units/pikeman_n.png"),
+    ),
+    (
+        UnitKind::Rider,
+        View::S,
+        include_bytes!("../../../assets/units/rider_s.png"),
+    ),
+    (
+        UnitKind::Rider,
+        View::SE,
+        include_bytes!("../../../assets/units/rider_se.png"),
+    ),
+    (
+        UnitKind::Rider,
+        View::E,
+        include_bytes!("../../../assets/units/rider_e.png"),
+    ),
+    (
+        UnitKind::Rider,
+        View::NE,
+        include_bytes!("../../../assets/units/rider_ne.png"),
+    ),
+    (
+        UnitKind::Rider,
+        View::N,
+        include_bytes!("../../../assets/units/rider_n.png"),
+    ),
+    (
+        UnitKind::Ram,
+        View::S,
+        include_bytes!("../../../assets/units/ram_s.png"),
+    ),
+    (
+        UnitKind::Ram,
+        View::SE,
+        include_bytes!("../../../assets/units/ram_se.png"),
+    ),
+    (
+        UnitKind::Ram,
+        View::E,
+        include_bytes!("../../../assets/units/ram_e.png"),
+    ),
 ];
 
 /// Every building image that exists (one per kind, no views, imported with
@@ -177,13 +241,22 @@ fn halve(px: &[C], w: usize, x0: usize, cw: usize, h: usize) -> Vec<u8> {
 }
 
 /// Frames of a decoded sheet, recoloured for one player, as RGBA8 at the
-/// atlas resolution (`art::PPU`), each `CELL / 2` px square.
-pub fn frames(png: &[u8], player: u8) -> Vec<Vec<u8>> {
+/// atlas resolution (`art::PPU`), each `cell / 2` px square, plus the cell
+/// size in sheet pixels. Cells are square, so the sheet's height is the cell
+/// size: `CELL` for foot units, bigger for riders and siege (`--cell`).
+pub fn frames(png: &[u8], player: u8) -> (usize, Vec<Vec<u8>>) {
     let (w, h, px) = decode(png, player);
-    assert_eq!(h, CELL, "sheet height must be {CELL}");
-    (0..w / CELL)
-        .map(|f| halve(&px, w, f * CELL, CELL, h))
-        .collect()
+    assert!(
+        h >= CELL && h % 8 == 0 && w % h == 0,
+        "bad sheet size {w}x{h}"
+    );
+    let frames = (0..w / h).map(|f| halve(&px, w, f * h, h, h)).collect();
+    (h, frames)
+}
+
+/// Row of the planted foot in a cell of `cell` px (148 of 160).
+pub fn foot_y(cell: usize) -> f32 {
+    cell as f32 * 37.0 / 40.0
 }
 
 /// A decoded building image: RGBA8 at the atlas resolution plus its size in
@@ -316,8 +389,10 @@ mod tests {
     #[test]
     fn sheets_decode() {
         for &(_, _, png) in SHEETS {
-            let f = frames(png, 1);
+            let (cell, f) = frames(png, 1);
+            assert!(cell >= CELL && cell % 8 == 0);
             assert_eq!(f.len(), 4);
+            assert!(f[0].len() == cell * cell);
             assert!(f[0].chunks(4).any(|p| p[3] > 200));
         }
     }
