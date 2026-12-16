@@ -69,6 +69,10 @@ def build_scene(m, spec, srcdir_of, cache, samples):
         SC.set_material_color(spec["team_material"], S.TEAM)
     SC.hide(meshes, spec.get("hide", []))
     for w in spec.get("weapons", []):
+        if w.get("recipe") == "pickaxe":
+            objs = recipes.build_pickaxe()
+            meshes += SC.attach_group(rig, w["bone"], objs, w.get("loc", (0, 0, 0)), w.get("rot", (0, 0, 0)), w.get("length"), w.get("grip"))
+            continue
         wdir = srcdir_of(m, w["source"])
         meshes += SC.attach(
             rig, w["bone"], os.path.join(wdir, w["model"]), w.get("loc", (0, 0, 0)), w.get("rot", (0, 0, 0)), w.get("length"), None, w.get("grip")
@@ -157,7 +161,7 @@ def render_actions(m, name, srcdir_of, cache, samples, out, report, only=None):
             continue
         s2 = dict(spec)
         s2["weapons"] = [a["tool"]] if "tool" in a else []
-        tool = os.path.splitext(os.path.basename(a["tool"]["model"]))[0].lower() if "tool" in a else "tool"
+        tool = os.path.splitext(os.path.basename(a["tool"].get("model", "pickaxe")))[0].lower() if "tool" in a else "tool"
         s2["exclude_from_fit"] = list(spec.get("exclude_from_fit", [])) + [tool]
         root, rig, meshes, _ = build_scene(m, s2, srcdir_of, cache, samples)
         if "clip_from" in a:

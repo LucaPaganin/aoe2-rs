@@ -157,12 +157,12 @@ pub fn draw(game: &mut Game) {
     let dt = get_frame_time().min(0.1);
     // How far the sim clock is into the current tick: units are drawn between
     // their last two tick positions.
-    anim::update(&mut game.anim, &game.world, dt, game.acc / DT);
     let sim_dt = if game.paused || game.world.winner.is_some() {
         0.0
     } else {
         dt * game.speed()
     };
+    anim::update(&mut game.anim, &game.world, dt, sim_dt, game.acc / DT);
     game.fx.update(&fx::Frame {
         world: &game.world,
         anim: &game.anim,
@@ -600,13 +600,17 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
     // A work sheet, when there is one, replaces the walk frame and the lean.
     let work_kind = match e.order {
         Order::Gather {
+            node,
             resource,
             returning: false,
-            ..
         } if !anim.moving => match resource {
             ResourceKind::Wood => Some(WorkKind::Chop),
             ResourceKind::Gold | ResourceKind::Stone => Some(WorkKind::Mine),
-            ResourceKind::Food => Some(WorkKind::Forage),
+            // Food comes from berry bushes or from a farm (a building).
+            ResourceKind::Food => match game.world.entities.get(&node).map(|n| &n.kind) {
+                Some(EntityKind::Building(_)) => Some(WorkKind::Farm),
+                _ => Some(WorkKind::Forage),
+            },
         },
         Order::Build { .. } if !anim.moving => Some(WorkKind::Build),
         _ => None,

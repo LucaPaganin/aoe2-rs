@@ -95,6 +95,31 @@ def attach(rig, bone, path, loc=(0, 0, 0), rot=(0, 0, 0), length=None, textures=
     return meshes
 
 
+def attach_group(rig, bone, objs, loc=(0, 0, 0), rot=(0, 0, 0), length=None, grip=None):
+    """Like `attach`, for a tool made of several primitives: they share one
+    parent empty that is sized to `length` and pinned to the bone. The tool is
+    modelled along +Z from z=0 (tip) to z=1 (butt)... any size works."""
+    bpy.context.view_layer.update()
+    lo, hi = bbox(objs)
+    top = bpy.data.objects.new("tool", None)
+    bpy.context.collection.objects.link(top)
+    for o in objs:
+        o.parent = top
+    size = max(hi.x - lo.x, hi.y - lo.y, hi.z - lo.z)
+    k = (length / size) if length else 1.0
+    top.scale = (k, k, k)
+    top.parent = rig
+    top.parent_type = "BONE"
+    top.parent_bone = bone
+    top.matrix_parent_inverse = Matrix.Identity(4)
+    top.rotation_euler = Euler([math.radians(a) for a in rot])
+    top.location = Vector(loc)
+    if grip is not None:
+        gz = (lo.z + grip * (hi.z - lo.z)) * k
+        top.location = Vector(loc) - top.rotation_euler.to_matrix() @ Vector((0, 0, gz))
+    return objs
+
+
 def hide(meshes, names):
     for o in meshes:
         if any(n.lower() in o.name.lower() for n in names):

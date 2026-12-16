@@ -143,6 +143,29 @@ clip_from = { model = "FBX/Warrior.fbx" }   # same rig, same bone names as the M
 frames = 8
 tool = { source = "weapons", model = "FBX/Axe.fbx", bone = "Weapon.R", length = 1.7, grip = 0.25, rot = [0, -90, 0] }
 
+[unit.worker.actions.mine]
+clip = "Sword_Attack"
+clip_from = { model = "FBX/Warrior.fbx" }
+frames = 8
+tool = { recipe = "pickaxe", bone = "Weapon.R", length = 1.6, grip = 0.15, rot = [0, -90, 0] }
+
+[unit.worker.actions.build]
+clip = "Sword_AttackFast"
+clip_from = { model = "FBX/Warrior.fbx" }
+frames = 8
+tool = { source = "weapons", model = "FBX/Hammer_Small.fbx", bone = "Weapon.R", length = 1.4, grip = 0.2, rot = [0, -90, 0] }
+
+[unit.worker.actions.forage]
+clip = "PickUp"                             # bending to the ground, no tool
+clip_from = { model = "FBX/Warrior.fbx" }
+frames = 8
+
+[unit.worker.actions.farm]
+clip = "Sword_AttackFast"
+clip_from = { model = "FBX/Warrior.fbx" }
+frames = 8
+tool = { source = "weapons", model = "FBX/Scythe.fbx", bone = "Weapon.R", length = 1.9, grip = 0.2, rot = [0, -90, 0] }
+
 [unit.pikeman]
 kind = "Pikeman"
 source = "rpg"
@@ -292,3 +315,123 @@ full = [
   { model = "FBX/PineTree_2.fbx" },
 ]
 stump = [{ model = "FBX/TreeStump.fbx", height_tiles = 0.4 }]
+
+[node.berries]
+kind = "Berries"
+source = "nature"
+size = [1.0, 1.1]
+anchor = [0.5, 0.6]
+height_tiles = 0.6
+[node.berries.stages]
+full = [{ model = "FBX/BushBerries_1.fbx" }, { model = "FBX/BushBerries_2.fbx" }]
+picked = [
+  { parts = [{ model = "FBX/BushBerries_1.fbx", colors = { Berry = [0.2, 0.36, 0.16] } }] },
+  { parts = [{ model = "FBX/BushBerries_2.fbx", colors = { Berry = [0.2, 0.36, 0.16] } }] },
+]
+
+[node.stone]
+kind = "StoneMine"
+source = "nature"
+size = [1.2, 1.2]
+anchor = [0.6, 0.7]
+height_tiles = 0.62
+[node.stone.stages]
+full = [
+  { parts = [
+    { model = "FBX/Rock_1.fbx", loc = [-0.3, 0.1, 0], colors = { Rock = [0.48, 0.46, 0.43] } },
+    { model = "FBX/Rock_3.fbx", scale = 0.8, loc = [0.3, -0.15, 0], colors = { Rock = [0.42, 0.41, 0.39] } },
+    { model = "FBX/Rock_2.fbx", scale = 0.6, loc = [0.0, 0.4, 0], colors = { Rock = [0.52, 0.50, 0.48] } },
+  ] },
+  { parts = [
+    { model = "FBX/Rock_4.fbx", loc = [0.25, 0.1, 0], colors = { Rock = [0.46, 0.45, 0.42] } },
+    { model = "FBX/Rock_2.fbx", scale = 0.8, loc = [-0.3, -0.05, 0], colors = { Rock = [0.50, 0.49, 0.46] } },
+    { model = "FBX/Rock_1.fbx", scale = 0.5, loc = [0.05, -0.4, 0], colors = { Rock = [0.42, 0.41, 0.39] } },
+  ] },
+  { parts = [
+    { model = "FBX/Rock_5.fbx", loc = [0.0, 0.0, 0], colors = { Rock = [0.45, 0.43, 0.41] } },
+    { model = "FBX/Rock_3.fbx", scale = 0.55, loc = [-0.45, -0.2, 0], colors = { Rock = [0.50, 0.49, 0.46] } },
+    { model = "FBX/Rock_1.fbx", scale = 0.6, loc = [0.4, 0.3, 0], colors = { Rock = [0.42, 0.41, 0.39] } },
+  ] },
+]
+half = [
+  { height_tiles = 0.38, parts = [
+    { model = "FBX/Rock_1.fbx", loc = [-0.2, 0.05, 0], colors = { Rock = [0.48, 0.46, 0.43] } },
+    { model = "FBX/Rock_2.fbx", scale = 0.6, loc = [0.3, -0.1, 0], colors = { Rock = [0.50, 0.49, 0.46] } },
+  ] },
+  { height_tiles = 0.38, parts = [
+    { model = "FBX/Rock_4.fbx", loc = [0.0, 0.0, 0], colors = { Rock = [0.46, 0.45, 0.42] } },
+    { model = "FBX/Rock_1.fbx", scale = 0.5, loc = [0.4, 0.2, 0], colors = { Rock = [0.42, 0.41, 0.39] } },
+  ] },
+  { height_tiles = 0.38, parts = [
+    { model = "FBX/Rock_5.fbx", loc = [-0.1, 0.0, 0], colors = { Rock = [0.45, 0.43, 0.41] } },
+    { model = "FBX/Rock_2.fbx", scale = 0.5, loc = [0.35, -0.15, 0], colors = { Rock = [0.50, 0.49, 0.46] } },
+  ] },
+]
+low = [
+  { height_tiles = 0.22, parts = [{ model = "FBX/Rock_2.fbx", scale = 0.6, colors = { Rock = [0.48, 0.46, 0.43] } }, { model = "FBX/Rock_1.fbx", scale = 0.3, loc = [0.3, 0.1, 0], colors = { Rock = [0.42, 0.41, 0.39] } }] },
+  { height_tiles = 0.22, parts = [{ model = "FBX/Rock_4.fbx", scale = 0.5, colors = { Rock = [0.45, 0.43, 0.41] } }, { model = "FBX/Rock_3.fbx", scale = 0.25, loc = [-0.3, 0.1, 0], colors = { Rock = [0.50, 0.49, 0.46] } }] },
+  { height_tiles = 0.22, parts = [{ model = "FBX/Rock_5.fbx", scale = 0.5, colors = { Rock = [0.48, 0.46, 0.43] } }, { model = "FBX/Rock_1.fbx", scale = 0.25, loc = [0.35, -0.1, 0], colors = { Rock = [0.42, 0.41, 0.39] } }] },
+]
+
+[node.gold]
+kind = "GoldMine"
+source = "nature"
+size = [1.2, 1.2]
+anchor = [0.6, 0.7]
+height_tiles = 0.62
+# the same rocks, darker, with gold nuggets (small rocks painted gold) on and around them
+[node.gold.stages]
+full = [
+  { parts = [
+    { model = "FBX/Rock_1.fbx", loc = [-0.3, 0.1, 0], colors = { Rock = [0.43, 0.39, 0.34] } },
+    { model = "FBX/Rock_3.fbx", scale = 0.8, loc = [0.3, -0.15, 0], colors = { Rock = [0.38, 0.35, 0.31] } },
+    { model = "FBX/Rock_2.fbx", scale = 0.6, loc = [0.0, 0.4, 0], colors = { Rock = [0.45, 0.41, 0.36] } },
+    { model = "FBX/Rock_5.fbx", scale = 0.42, loc = [-0.3, -0.25, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+    { model = "FBX/Rock_2.fbx", scale = 0.38, loc = [0.0, -0.35, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+    { model = "FBX/Rock_4.fbx", scale = 0.38, loc = [0.55, 0.2, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+    { model = "FBX/Rock_1.fbx", scale = 0.34, loc = [-0.05, 0.1, 0.4], colors = { Rock = [0.96, 0.74, 0.14] } },
+    { model = "FBX/Rock_3.fbx", scale = 0.30, loc = [0.3, -0.45, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+  ] },
+  { parts = [
+    { model = "FBX/Rock_4.fbx", loc = [0.25, 0.1, 0], colors = { Rock = [0.4, 0.37, 0.32] } },
+    { model = "FBX/Rock_2.fbx", scale = 0.8, loc = [-0.3, -0.05, 0], colors = { Rock = [0.45, 0.41, 0.36] } },
+    { model = "FBX/Rock_1.fbx", scale = 0.5, loc = [0.05, -0.4, 0], colors = { Rock = [0.38, 0.35, 0.31] } },
+    { model = "FBX/Rock_2.fbx", scale = 0.38, loc = [0.1, 0.35, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+    { model = "FBX/Rock_5.fbx", scale = 0.38, loc = [-0.55, -0.35, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+    { model = "FBX/Rock_3.fbx", scale = 0.34, loc = [0.5, -0.3, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+    { model = "FBX/Rock_1.fbx", scale = 0.30, loc = [0.25, 0.1, 0.5], colors = { Rock = [0.96, 0.74, 0.14] } },
+  ] },
+  { parts = [
+    { model = "FBX/Rock_5.fbx", loc = [0.0, 0.0, 0], colors = { Rock = [0.42, 0.38, 0.33] } },
+    { model = "FBX/Rock_3.fbx", scale = 0.55, loc = [-0.45, -0.2, 0], colors = { Rock = [0.45, 0.41, 0.36] } },
+    { model = "FBX/Rock_1.fbx", scale = 0.6, loc = [0.4, 0.3, 0], colors = { Rock = [0.38, 0.35, 0.31] } },
+    { model = "FBX/Rock_4.fbx", scale = 0.38, loc = [0.1, -0.4, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+    { model = "FBX/Rock_2.fbx", scale = 0.38, loc = [-0.1, 0.4, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+    { model = "FBX/Rock_1.fbx", scale = 0.32, loc = [0.0, 0.0, 0.5], colors = { Rock = [0.96, 0.74, 0.14] } },
+    { model = "FBX/Rock_3.fbx", scale = 0.30, loc = [0.6, -0.1, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+  ] },
+]
+half = [
+  { height_tiles = 0.38, parts = [
+    { model = "FBX/Rock_1.fbx", loc = [-0.2, 0.05, 0], colors = { Rock = [0.43, 0.39, 0.34] } },
+    { model = "FBX/Rock_2.fbx", scale = 0.6, loc = [0.3, -0.1, 0], colors = { Rock = [0.45, 0.41, 0.36] } },
+    { model = "FBX/Rock_5.fbx", scale = 0.38, loc = [0.0, -0.3, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+    { model = "FBX/Rock_3.fbx", scale = 0.30, loc = [-0.45, -0.1, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+  ] },
+  { height_tiles = 0.38, parts = [
+    { model = "FBX/Rock_4.fbx", loc = [0.0, 0.0, 0], colors = { Rock = [0.4, 0.37, 0.32] } },
+    { model = "FBX/Rock_1.fbx", scale = 0.5, loc = [0.4, 0.2, 0], colors = { Rock = [0.38, 0.35, 0.31] } },
+    { model = "FBX/Rock_2.fbx", scale = 0.38, loc = [-0.35, -0.25, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+    { model = "FBX/Rock_5.fbx", scale = 0.30, loc = [0.3, -0.3, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+  ] },
+  { height_tiles = 0.38, parts = [
+    { model = "FBX/Rock_5.fbx", loc = [-0.1, 0.0, 0], colors = { Rock = [0.42, 0.38, 0.33] } },
+    { model = "FBX/Rock_2.fbx", scale = 0.5, loc = [0.35, -0.15, 0], colors = { Rock = [0.45, 0.41, 0.36] } },
+    { model = "FBX/Rock_1.fbx", scale = 0.38, loc = [0.0, -0.4, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+  ] },
+]
+low = [
+  { height_tiles = 0.22, parts = [{ model = "FBX/Rock_2.fbx", scale = 1.14, colors = { Rock = [0.43, 0.39, 0.34] } }, { model = "FBX/Rock_1.fbx", scale = 0.38, loc = [0.3, 0.1, 0], colors = { Rock = [0.96, 0.74, 0.14] } }] },
+  { height_tiles = 0.22, parts = [{ model = "FBX/Rock_4.fbx", scale = 0.95, colors = { Rock = [0.4, 0.37, 0.32] } }, { model = "FBX/Rock_3.fbx", scale = 0.30, loc = [-0.3, 0.1, 0], colors = { Rock = [0.96, 0.74, 0.14] } }] },
+  { height_tiles = 0.22, parts = [{ model = "FBX/Rock_5.fbx", scale = 0.95, colors = { Rock = [0.42, 0.38, 0.33] } }, { model = "FBX/Rock_1.fbx", scale = 0.30, loc = [0.35, -0.1, 0], colors = { Rock = [0.96, 0.74, 0.14] } }] },
+]

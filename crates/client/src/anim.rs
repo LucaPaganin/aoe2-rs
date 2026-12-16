@@ -45,7 +45,7 @@ const GAIT_RATE: f32 = 9.0;
 /// Frames per second used to finish a step when a unit stops.
 const SETTLE_FPS: f32 = 10.0;
 
-/// Seconds of real time for one loop of a work animation (one axe swing).
+/// Seconds of game time for one loop of a work animation (one axe swing).
 pub const WORK_CYCLE: f32 = 0.9;
 
 /// Distance (tiles) covered by one full walk cycle, i.e. two steps. Tuned so
@@ -188,9 +188,10 @@ pub fn advance_phase(phase: f32, walked: f32, cycle: f32, moving: bool, dt: f32)
     next.rem_euclid(n)
 }
 
-/// Refreshes every unit's animation state. `alpha` is how far the sim clock
+/// Refreshes every unit's animation state. `dt` is frame time, `sim_dt` game
+/// time (scaled by speed, zero when paused). `alpha` is how far the sim clock
 /// is into the current tick (`0..1`), used to interpolate positions.
-pub fn update(anims: &mut AnimMap, world: &World, dt: f32, alpha: f32) {
+pub fn update(anims: &mut AnimMap, world: &World, dt: f32, sim_dt: f32, alpha: f32) {
     anims.retain(|id, _| world.entities.contains_key(id));
     let alpha = alpha.clamp(0.0, 1.0);
     for e in world.entities.values() {
@@ -204,7 +205,8 @@ pub fn update(anims: &mut AnimMap, world: &World, dt: f32, alpha: f32) {
         }
         a.last_hp = e.hp;
         a.flash = (a.flash - dt).max(0.0);
-        a.work_clock = (a.work_clock + dt) % 1000.0;
+        // Work loops run on game time: they speed up with the game and stop on pause.
+        a.work_clock = (a.work_clock + sim_dt) % 1000.0;
 
         // Tick bookkeeping: movement is judged per sim tick, never per frame.
         let mut snapped = false;
@@ -385,7 +387,7 @@ mod tests {
                 w.step();
                 acc -= DT;
             }
-            update(&mut anims, &w, frame_dt, acc / DT);
+            update(&mut anims, &w, frame_dt, frame_dt, acc / DT);
             let a = anims[&id];
             // Skip the first tick while the interpolation is primed.
             if f >= 10 {
@@ -420,7 +422,7 @@ mod tests {
                 w.step();
                 acc -= DT;
             }
-            update(&mut anims, &w, frame_dt, acc / DT);
+            update(&mut anims, &w, frame_dt, frame_dt, acc / DT);
         }
         let a = anims[&id];
         assert!(!a.moving && a.gait < 0.01);

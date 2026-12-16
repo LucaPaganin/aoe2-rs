@@ -264,9 +264,8 @@ pub struct Sprite {
 struct Packer {
     size: usize,
     data: Vec<u8>,
-    x: usize,
-    y: usize,
-    row_h: usize,
+    /// Free rectangles (x, y, w, h) not yet covered by a sprite: MaxRects.
+    free: Vec<(usize, usize, usize, usize)>,
     /// Set instead of panicking when a sprite does not fit: `Art::new` then
     /// retries with a bigger atlas (see `ATLAS_SIZES`).
     overflow: bool,
@@ -283,12 +282,53 @@ impl Packer {
         Self {
             size,
             data: vec![0; size * size * 4],
-            x: 1,
-            y: 1,
-            row_h: 0,
+            free: vec![(0, 0, size, size)],
             overflow: false,
             used: 0,
         }
+    }
+
+    /// Removes the placed rectangle `(x, y, w, h)` from every free rectangle
+    /// it overlaps, keeping the maximal remainders.
+    fn split_free(&mut self, x: usize, y: usize, w: usize, h: usize) {
+        let mut out: Vec<(usize, usize, usize, usize)> = Vec::with_capacity(self.free.len() + 4);
+        for &(fx, fy, fw, fh) in &self.free {
+            if x >= fx + fw || x + w <= fx || y >= fy + fh || y + h <= fy {
+                out.push((fx, fy, fw, fh));
+                continue;
+            }
+            if x > fx {
+                out.push((fx, fy, x - fx, fh));
+            }
+            if x + w < fx + fw {
+                out.push((x + w, fy, fx + fw - x - w, fh));
+            }
+            if y > fy {
+                out.push((fx, fy, fw, y - fy));
+            }
+            if y + h < fy + fh {
+                out.push((fx, y + h, fw, fy + fh - y - h));
+            }
+        }
+        // Drop rectangles contained in another one.
+        let keep: Vec<bool> = (0..out.len())
+            .map(|i| {
+                let a = out[i];
+                !out.iter().enumerate().any(|(j, b)| {
+                    j != i
+                        && a.0 >= b.0
+                        && a.1 >= b.1
+                        && a.0 + a.2 <= b.0 + b.2
+                        && a.1 + a.3 <= b.1 + b.3
+                        && (a != *b || j < i)
+                })
+            })
+            .collect();
+        self.free = out
+            .into_iter()
+            .zip(keep)
+            .filter_map(|(r, k)| k.then_some(r))
+            .collect();
     }
 
     fn add(&mut self, canvas: Canvas, ax: f32, ay: f32) -> Sprite {
@@ -309,12 +349,17 @@ impl Packer {
         ax: f32,
         ay: f32,
     ) -> Sprite {
-        if self.x + w + 2 > self.size {
-            self.x = 1;
-            self.y += self.row_h + 2;
-            self.row_h = 0;
-        }
-        if self.y + h >= self.size {
+        // MaxRects, best short side fit: sprites of any mix of sizes (tall
+        // buildings next to short unit strips) pack without wasting rows.
+        // A sprite takes a 1 px gutter on every side against texture bleeding.
+        let (pw, ph) = (w + 2, h + 2);
+        let best = self
+            .free
+            .iter()
+            .filter(|r| r.2 >= pw && r.3 >= ph)
+            .min_by_key(|r| ((r.2 - pw).min(r.3 - ph), (r.2 - pw).max(r.3 - ph)))
+            .copied();
+        let Some((fx, fy, _, _)) = best else {
             self.overflow = true;
             return Sprite {
                 src: Rect::new(0.0, 0.0, 1.0, 1.0),
@@ -323,15 +368,15 @@ impl Packer {
                 ax,
                 ay,
             };
-        }
+        };
+        let (sx, sy) = (fx + 1, fy + 1);
+        self.split_free(fx, fy, pw, ph);
         self.used += w * h;
         for row in 0..h {
-            let dst = ((self.y + row) * self.size + self.x) * 4;
+            let dst = ((sy + row) * self.size + sx) * 4;
             self.data[dst..dst + w * 4].copy_from_slice(&px[row * w * 4..(row + 1) * w * 4]);
         }
-        let src = Rect::new(self.x as f32, self.y as f32, w as f32, h as f32);
-        self.x += w + 2;
-        self.row_h = self.row_h.max(h);
+        let src = Rect::new(sx as f32, sy as f32, w as f32, h as f32);
         Sprite {
             src,
             w: wt,
@@ -521,29 +566,21 @@ fn pack_all(p: &mut Packer) -> Packed {
     }
 }
 
-/// Packs one sheet strip for a player: one crop for the whole strip, so
-/// frames keep their relative positions (no jitter) and only the transparent
-/// margin is lost.
+/// Packs one sheet strip for a player.
 fn pack_strip(p: &mut Packer, png: &[u8], player: u8) -> Vec<Sprite> {
     let (cell, frames) = sheets::frames(png, player);
     let half = cell / 2;
     let size = cell as f32 / sheets::SHEET_PPU;
     // Anchor a bit above the feet, like the painted units.
     let (ax, ay) = (size / 2.0, sheets::foot_y(cell) / sheets::SHEET_PPU - 0.12);
-    let bounds = frames
-        .iter()
-        .filter_map(|f| opaque_bounds(f, half))
-        .fold((usize::MAX, 0, 0), |a, b| {
-            (a.0.min(b.0), a.1.max(b.1), a.2.max(b.2))
-        });
+    // Every frame is cropped to its own opaque part (symmetric about the
+    // centre so mirroring keeps working); the anchor moves with the crop, so
+    // frames stay put relative to the feet.
     frames
         .iter()
-        .map(|px| {
-            if bounds.0 == usize::MAX {
-                p.place(half, half, px, size, size, ax, ay)
-            } else {
-                p.place_cropped(half, px, bounds, ax, ay)
-            }
+        .map(|px| match opaque_bounds(px, half) {
+            Some(bounds) => p.place_cropped(half, px, bounds, ax, ay),
+            None => p.place(half, half, px, size, size, ax, ay),
         })
         .collect()
 }

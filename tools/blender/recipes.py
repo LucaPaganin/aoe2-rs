@@ -143,3 +143,15 @@ def build_ram(spec):
         bpy.context.view_layer.update()
 
     return parts, pose
+
+
+def build_pickaxe():
+    """A miner's pick from primitives: wooden haft along Z (z=0 butt .. z=1
+    top) and an iron head across its top. Returns the objects."""
+    wood = S.mat("pick_wood", (0.45, 0.30, 0.16), 0.8)
+    iron = S.mat("pick_iron", (0.55, 0.57, 0.6), 0.4, 0.6)
+    haft = S.box("pickaxe_haft", (0.05, 0.05, 1.0), (0, 0, 0.5), wood)
+    head = S.box("pickaxe_head", (0.62, 0.07, 0.08), (0, 0, 0.96), iron)
+    tipl = S.box("pickaxe_tipl", (0.14, 0.05, 0.05), (0.34, 0, 0.93), iron, rot=(0, 0.5, 0))
+    tipr = S.box("pickaxe_tipr", (0.14, 0.05, 0.05), (-0.34, 0, 0.93), iron, rot=(0, -0.5, 0))
+    return [haft, head, tipl, tipr]
