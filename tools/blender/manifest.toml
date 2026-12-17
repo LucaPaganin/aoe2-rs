@@ -1,0 +1,465 @@
+# Single source of truth for the 3D sprite pipeline (docs/sprite-pipeline.md).
+# Every source must be CC0-1.0: `build.py check` refuses anything else.
+# Sources are downloaded into $FERRUM_SPRITE_CACHE (default ~/.cache/ferrum-sprites)
+# and never committed.
+
+[render]
+# Phase 1 output: the strips the client already loads (docs/sprites.md).
+views = ["s", "se", "e", "ne", "n"]
+cell = 160            # px, 128 px per tile
+figure_px = 104       # standing figure height in the cell
+node_exposure = 0.1   # trees, ore, bushes
+exposure = 0.4        # scene exposure; dark textures are lifted per unit with texture_gain
+
+[render.material_override]
+RoofTiles = [0.62, 0.30, 0.16]       # terracotta instead of teal
+Stone = [0.36, 0.35, 0.34]
+Stone_Dark = [0.45, 0.44, 0.42]
+Stone_Light = [0.56, 0.55, 0.52]
+
+[source.rpg]
+name = "Quaternius, RPG Characters (Nov 2020)"
+url = "https://opengameart.org/sites/default/files/rpg_characters_-_nov_2020.zip"
+sha256 = "5399e0cfaf313ff362455de4086488d093465434b1b93b0ced649f3773a15fd7"
+license = "CC0-1.0"
+author = "Quaternius"
+page = "https://opengameart.org/content/lowpoly-rpg-characters"
+root = "RPG Characters - Nov 2020"
+
+[source.animated]
+name = "Quaternius, Ultimate Animated Character Pack (Nov 2019)"
+url = "https://opengameart.org/sites/default/files/ultimate_animated_character_pack_by_quaternius.zip"
+sha256 = "0295062cbc72da52ee804f39ac38694901a40458011f9b2638fc7ef13ed509da"
+license = "CC0-1.0"
+author = "Quaternius"
+page = "https://opengameart.org/content/animated-characters-pack"
+root = "Ultimate Animated Character Pack - Nov 2019"
+
+[source.weapons]
+name = "Quaternius, Medieval Weapons Pack (Sept 2018)"
+url = "https://opengameart.org/sites/default/files/Medieval%20Weapons%20Pack%20-%20Sept%202018.zip"
+sha256 = "b8a18124c460387a02b9ed3e940229eaa091b540699fad75627d0c0291d33912"
+license = "CC0-1.0"
+author = "Quaternius"
+page = "https://opengameart.org/content/lowpoly-medieval-weapons"
+root = "Medieval Weapons Pack - Sept 2018"
+
+[source.farm]
+name = "Quaternius, Farm Animals"
+url = "https://opengameart.org/sites/default/files/Farm%20Animals%20by%20%40Quaternius.zip"
+sha256 = "9ff42b7e2445eaf259e4734c08172637db92e4b59a6145909ac56d946152c39b"
+license = "CC0-1.0"
+author = "Quaternius"
+page = "https://opengameart.org/content/lowpoly-animated-farm-animal-pack"
+root = "Farm Animals by @Quaternius"
+
+[source.village]
+name = "Quaternius, Medieval Village Pack (Dec 2020)"
+url = "https://opengameart.org/sites/default/files/medieval_village_pack_-_dec_2020.zip"
+sha256 = "c38d8632c3c883043809a5db9b2f47b7033e298ab4bd073bb5c29ad323df60fc"
+license = "CC0-1.0"
+author = "Quaternius"
+page = "https://opengameart.org/content/lowpoly-medieval-village-pack"
+root = "Medieval Village Pack - Dec 2020"
+
+[source.modbuild]
+name = "Quaternius, Modular Medieval Pack"
+url = "https://opengameart.org/sites/default/files/Modular%20Medieval%20Pack%20by%20%40Quaternius_0.zip"
+sha256 = "a54ab75eba5eb7ff4a95736bf6d16016684370eebd986e3ef64f281d66290891"
+license = "CC0-1.0"
+author = "Quaternius"
+page = "https://opengameart.org/content/lowpoly-medieval-buildings"
+root = "Modular Medieval Pack by @Quaternius"
+
+[source.crops]
+name = "Quaternius, Crops Pack"
+url = "https://opengameart.org/sites/default/files/nature_crops_pack_by_quaternius.zip"
+sha256 = "48de7f1e092750a3832501e79d1463abeec8218c76090fc4b81fa8dfccacdb52"
+license = "CC0-1.0"
+author = "Quaternius"
+page = "https://opengameart.org/content/lowpoly-crops-pack"
+root = "Nature Crops Pack - Jan 2020"
+
+[source.nature]
+name = "Quaternius, Ultimate Nature Pack (Jun 2019)"
+url = "https://opengameart.org/sites/default/files/ultimate_nature_pack_by_quaternius_1.zip"
+sha256 = "92daf8b532f60ac0fb53371144d0f8e9ec2f82a2fa408effdf1a64cb8fbaee09"
+license = "CC0-1.0"
+author = "Quaternius"
+page = "https://opengameart.org/content/low-poly-nature-pack-1"
+root = "Ultimate Nature Pack - Jun 2019"
+
+# ---------------------------------------------------------------- units
+
+[unit.soldier]
+kind = "Soldier"
+source = "rpg"
+model = "FBX/Warrior.fbx"
+textures = "Textures"
+# cloth colour -> team blue: material -> [hue_lo, hue_hi, sat_min, (val_min = 0.2)]
+team_key = { Warrior_Texture = [0.94, 0.045, 0.5] }
+height = 1.75         # metres, body without the weapon
+walk = "Walk"
+attack = "Sword_Attack"
+idle = "Idle"
+death = "Death"
+foot_bones = ["Foot.L", "Foot.R"]
+texture_gain = 1.5
+exclude_from_fit = ["sword"]
+
+[unit.archer]
+kind = "Archer"
+source = "rpg"
+model = "FBX/Ranger.fbx"
+textures = "Textures"
+team_key = { Ranger_Texture = [0.33, 0.60, 0.15, 0.12] }
+height = 1.75
+walk = "Walk"
+attack = "Bow_Attack_Shoot"
+idle = "Idle"
+death = "Death"
+foot_bones = ["Foot.L", "Foot.R"]
+texture_gain = 1.5
+exclude_from_fit = ["bow"]
+texture_alias = { Bow_Texture = "Ranger_Bow_Texture" }
+
+[unit.worker]
+kind = "Worker"
+source = "rpg"
+model = "FBX/Monk.fbx"
+textures = "Textures"
+team_key = { Monk_Texture = [0.10, 0.17, 0.25] }
+height = 1.70
+cell = 192             # tools reach past a 160 px cell in some poses
+walk = "Walk"
+attack = "Attack"
+idle = "Idle"
+death = "Death"
+foot_bones = ["Foot.L", "Foot.R"]
+texture_gain = 1.5
+
+[unit.worker.actions.chop]
+clip = "Sword_Attack"                       # a slash; with an axe in hand it reads as a chop
+clip_from = { model = "FBX/Warrior.fbx" }   # same rig, same bone names as the Monk
+frames = 8
+tool = { source = "weapons", model = "FBX/Axe.fbx", bone = "Weapon.R", length = 1.7, grip = 0.25, rot = [0, -90, 0] }
+
+[unit.worker.actions.mine]
+clip = "Sword_Attack"
+clip_from = { model = "FBX/Warrior.fbx" }
+frames = 8
+tool = { recipe = "pickaxe", bone = "Weapon.R", length = 1.6, grip = 0.15, rot = [0, -90, 0] }
+
+[unit.worker.actions.build]
+clip = "Sword_AttackFast"
+clip_from = { model = "FBX/Warrior.fbx" }
+frames = 8
+tool = { source = "weapons", model = "FBX/Hammer_Small.fbx", bone = "Weapon.R", length = 1.4, grip = 0.2, rot = [0, -90, 0] }
+
+[unit.worker.actions.forage]
+clip = "PickUp"                             # bending to the ground, no tool
+clip_from = { model = "FBX/Warrior.fbx" }
+frames = 8
+
+[unit.worker.actions.farm]
+clip = "Sword_AttackFast"
+clip_from = { model = "FBX/Warrior.fbx" }
+frames = 8
+tool = { source = "weapons", model = "FBX/Scythe.fbx", bone = "Weapon.R", length = 1.5, grip = 0.2, rot = [0, -90, 0] }
+
+[unit.pikeman]
+kind = "Pikeman"
+source = "rpg"
+model = "FBX/Warrior.fbx"
+textures = "Textures"
+team_key = { Warrior_Texture = [0.94, 0.045, 0.5] }
+height = 1.75
+cell = 224             # the spear tip is cut by a 160 px cell
+walk = "Walk"
+attack = "Sword_Attack"
+idle = "Idle"
+death = "Death"
+foot_bones = ["Foot.L", "Foot.R"]
+texture_gain = 1.5
+hide = ["sword"]
+exclude_from_fit = ["spear"]
+weapons = [
+  { source = "weapons", model = "FBX/Spear.fbx", bone = "Weapon.R", length = 4.3, grip = 0.3, loc = [0, 0, 0], rot = [0, -90, 0] },
+]
+
+[unit.rider]
+kind = "Rider"
+recipe = "rider"
+source = "rpg"                # the rider
+model = "FBX/Warrior.fbx"
+textures = "Textures"
+team_key = { Warrior_Texture = [0.94, 0.045, 0.5] }
+texture_gain = 1.5
+horse_source = "farm"
+horse_model = "FBX/Horse.fbx"
+cell = 256
+figure_px = 138
+height = 1.9
+rider_scale = 2.0
+seat_height = 0.72
+cloth_size = [1.5, 2.4]
+walk = "Run"                  # the horse's gallop
+idle = "Idle"                 # the rider's pose before seating
+attack = "Run"
+death = "Death"
+hide = ["sword"]
+exclude_from_fit = ["spear"]
+
+[unit.ram]
+kind = "Ram"
+recipe = "ram"                # built from primitives in recipes.py, no source pack
+cell = 320
+figure_px = 82
+height = 4.4
+
+# -------------------------------------------------------------- buildings
+# size in tiles; parts are placed in model units (the pieces' own scale).
+
+[building.house]
+max_overhang = 0.6   # tiles above the footprint: heights are squashed to fit
+size = 2
+flag = 0.8
+parts = [{ source = "village", model = "Buildings/FBX/House_1.fbx" }]
+
+[building.lumbercamp]
+max_overhang = 0.5   # tiles above the footprint: heights are squashed to fit
+size = 2
+flag = 0.8
+parts = [{ source = "village", model = "Buildings/FBX/Sawmill.fbx" }]
+
+[building.smithy]
+max_overhang = 0.55   # tiles above the footprint: heights are squashed to fit
+size = 2
+flag = 0.8
+parts = [{ source = "village", model = "Buildings/FBX/Blacksmith.fbx" }]
+
+[building.stable]
+max_overhang = 0.55   # tiles above the footprint: heights are squashed to fit
+size = 3
+flag = 0.8
+parts = [{ source = "village", model = "Buildings/FBX/Stable.fbx" }]
+
+[building.watchtower]
+max_overhang = 1.9   # tiles above the footprint: heights are squashed to fit
+size = 2
+flag = 0.8
+parts = [{ source = "village", model = "Buildings/FBX/Bell_Tower.fbx" }]
+
+[building.townhall]
+max_overhang = 0.9   # tiles above the footprint: heights are squashed to fit
+size = 3
+flag = 1.0
+parts = [{ source = "village", model = "Buildings/FBX/Inn.fbx" }]
+
+[building.mill]
+max_overhang = 1.1   # tiles above the footprint: heights are squashed to fit
+size = 2
+flag = 0.8
+# the client draws turning sails at the hub (art.rs MILL_HUB): hide the pack's blades
+parts = [{ source = "village", model = "Buildings/FBX/Mill.fbx", hide = ["Blades"], hub_mesh = "Blades" }]
+
+[building.barracks]
+max_overhang = 0.7   # tiles above the footprint: heights are squashed to fit
+size = 3
+flag = 0.9
+parts = [
+  { source = "village", model = "Buildings/FBX/House_2.fbx", rot = [0, 0, -90] },
+]
+
+[building.siegeworkshop]
+max_overhang = 0.6   # tiles above the footprint: heights are squashed to fit
+size = 3
+flag = 0.9
+ground = { size = [3.0, 3.0], color = [0.36, 0.28, 0.2] }
+parts = [
+  { source = "village", model = "Props/FBX/Gazebo.fbx", scale = 1.0, loc = [-0.5, 0.4, 0.05] },
+  { source = "village", model = "Props/FBX/Cart.fbx", loc = [0.9, -0.7, 0.05], rot = [0, 0, 30] },
+  { source = "village", model = "Props/FBX/Crate.fbx", loc = [-1.1, -0.9, 0.05] },
+  { source = "village", model = "Props/FBX/Barrel.fbx", loc = [0.2, -1.1, 0.05] },
+  { source = "village", model = "Props/FBX/Crate.fbx", loc = [-0.8, -1.15, 0.05], rot = [0, 0, 25] },
+  { source = "village", model = "Props/FBX/Hay.fbx", loc = [1.2, 0.9, 0.05] },
+  { source = "village", model = "Props/FBX/Sawmill_saw.fbx", loc = [-1.15, 0.0, 0.05], rot = [0, 0, 90] },
+]
+
+[building.miningcamp]
+max_overhang = 0.5   # tiles above the footprint: heights are squashed to fit
+size = 2
+flag = 0.7
+ground = { size = [2.0, 2.0], color = [0.36, 0.28, 0.2] }
+parts = [
+  { source = "village", model = "Props/FBX/Rock_1.fbx", scale = 1.1, loc = [-0.4, 0.3, 0.03] },
+  { source = "village", model = "Props/FBX/Rock_2.fbx", scale = 0.9, loc = [0.5, 0.45, 0.03], rot = [0, 0, 60] },
+  { source = "village", model = "Props/FBX/Rock_3.fbx", scale = 0.7, loc = [0.0, -0.1, 0.03] },
+  { source = "village", model = "Props/FBX/Cart.fbx", scale = 0.8, loc = [0.35, -0.55, 0.03], rot = [0, 0, -25] },
+  { source = "village", model = "Props/FBX/Crate.fbx", loc = [-0.55, -0.55, 0.03] },
+]
+
+[building.farm]
+size = 2
+ground = { size = [2.4, 2.4], color = [0.33, 0.22, 0.12] }
+parts = [
+  { source = "crops", model = "FBX/Wheat_4.fbx", scale = 0.38, grid = [11, 11, 0.21, 0.21], loc = [0, 0, 0.05] },
+]
+
+
+# Scaffolding shown while a building is under construction (one per footprint
+# size, the same for every player). Drawn over the half-built building.
+[building.scaffold_2]
+size = 2
+recipe = "scaffold"
+tile_m = 2.15
+height_tiles = 1.3
+fill = 0.94
+
+[building.scaffold_3]
+size = 3
+recipe = "scaffold"
+tile_m = 2.15
+height_tiles = 1.7
+fill = 0.94
+
+# ------------------------------------------------------------------ nodes
+# World objects. size/anchor in tiles (the painted sprites' canvas); a stage is
+# a list of variants the client picks from by entity id.
+
+[node.tree]
+kind = "Tree"
+source = "nature"
+size = [1.4, 1.9]
+anchor = [0.7, 1.45]
+height_tiles = 1.3
+[node.tree.stages]
+full = [
+  { model = "FBX/CommonTree_1.fbx" },
+  { model = "FBX/CommonTree_2.fbx" },
+  { model = "FBX/PineTree_1.fbx" },
+  { model = "FBX/CommonTree_3.fbx" },
+  { model = "FBX/CommonTree_4.fbx" },
+  { model = "FBX/PineTree_2.fbx" },
+]
+stump = [{ model = "FBX/TreeStump.fbx", height_tiles = 0.4 }]
+
+[node.berries]
+kind = "Berries"
+source = "nature"
+size = [1.0, 1.1]
+anchor = [0.5, 0.6]
+height_tiles = 0.6
+[node.berries.stages]
+full = [{ model = "FBX/BushBerries_1.fbx" }, { model = "FBX/BushBerries_2.fbx" }]
+picked = [
+  { parts = [{ model = "FBX/BushBerries_1.fbx", colors = { Berry = [0.2, 0.36, 0.16] } }] },
+  { parts = [{ model = "FBX/BushBerries_2.fbx", colors = { Berry = [0.2, 0.36, 0.16] } }] },
+]
+
+[node.stone]
+kind = "StoneMine"
+source = "nature"
+size = [1.2, 1.2]
+anchor = [0.6, 0.7]
+height_tiles = 0.62
+[node.stone.stages]
+full = [
+  { parts = [
+    { model = "FBX/Rock_1.fbx", loc = [-0.3, 0.1, 0], colors = { Rock = [0.48, 0.46, 0.43] } },
+    { model = "FBX/Rock_3.fbx", scale = 0.8, loc = [0.3, -0.15, 0], colors = { Rock = [0.42, 0.41, 0.39] } },
+    { model = "FBX/Rock_2.fbx", scale = 0.6, loc = [0.0, 0.4, 0], colors = { Rock = [0.52, 0.50, 0.48] } },
+  ] },
+  { parts = [
+    { model = "FBX/Rock_4.fbx", loc = [0.25, 0.1, 0], colors = { Rock = [0.46, 0.45, 0.42] } },
+    { model = "FBX/Rock_2.fbx", scale = 0.8, loc = [-0.3, -0.05, 0], colors = { Rock = [0.50, 0.49, 0.46] } },
+    { model = "FBX/Rock_1.fbx", scale = 0.5, loc = [0.05, -0.4, 0], colors = { Rock = [0.42, 0.41, 0.39] } },
+  ] },
+  { parts = [
+    { model = "FBX/Rock_5.fbx", loc = [0.0, 0.0, 0], colors = { Rock = [0.45, 0.43, 0.41] } },
+    { model = "FBX/Rock_3.fbx", scale = 0.55, loc = [-0.45, -0.2, 0], colors = { Rock = [0.50, 0.49, 0.46] } },
+    { model = "FBX/Rock_1.fbx", scale = 0.6, loc = [0.4, 0.3, 0], colors = { Rock = [0.42, 0.41, 0.39] } },
+  ] },
+]
+half = [
+  { height_tiles = 0.38, parts = [
+    { model = "FBX/Rock_1.fbx", loc = [-0.2, 0.05, 0], colors = { Rock = [0.48, 0.46, 0.43] } },
+    { model = "FBX/Rock_2.fbx", scale = 0.6, loc = [0.3, -0.1, 0], colors = { Rock = [0.50, 0.49, 0.46] } },
+  ] },
+  { height_tiles = 0.38, parts = [
+    { model = "FBX/Rock_4.fbx", loc = [0.0, 0.0, 0], colors = { Rock = [0.46, 0.45, 0.42] } },
+    { model = "FBX/Rock_1.fbx", scale = 0.5, loc = [0.4, 0.2, 0], colors = { Rock = [0.42, 0.41, 0.39] } },
+  ] },
+  { height_tiles = 0.38, parts = [
+    { model = "FBX/Rock_5.fbx", loc = [-0.1, 0.0, 0], colors = { Rock = [0.45, 0.43, 0.41] } },
+    { model = "FBX/Rock_2.fbx", scale = 0.5, loc = [0.35, -0.15, 0], colors = { Rock = [0.50, 0.49, 0.46] } },
+  ] },
+]
+low = [
+  { height_tiles = 0.22, parts = [{ model = "FBX/Rock_2.fbx", scale = 0.6, colors = { Rock = [0.48, 0.46, 0.43] } }, { model = "FBX/Rock_1.fbx", scale = 0.3, loc = [0.3, 0.1, 0], colors = { Rock = [0.42, 0.41, 0.39] } }] },
+  { height_tiles = 0.22, parts = [{ model = "FBX/Rock_4.fbx", scale = 0.5, colors = { Rock = [0.45, 0.43, 0.41] } }, { model = "FBX/Rock_3.fbx", scale = 0.25, loc = [-0.3, 0.1, 0], colors = { Rock = [0.50, 0.49, 0.46] } }] },
+  { height_tiles = 0.22, parts = [{ model = "FBX/Rock_5.fbx", scale = 0.5, colors = { Rock = [0.48, 0.46, 0.43] } }, { model = "FBX/Rock_1.fbx", scale = 0.25, loc = [0.35, -0.1, 0], colors = { Rock = [0.42, 0.41, 0.39] } }] },
+]
+
+[node.gold]
+kind = "GoldMine"
+source = "nature"
+size = [1.2, 1.2]
+anchor = [0.6, 0.7]
+height_tiles = 0.62
+# the same rocks, darker, with gold nuggets (small rocks painted gold) on and around them
+[node.gold.stages]
+full = [
+  { parts = [
+    { model = "FBX/Rock_1.fbx", loc = [-0.3, 0.1, 0], colors = { Rock = [0.43, 0.39, 0.34] } },
+    { model = "FBX/Rock_3.fbx", scale = 0.8, loc = [0.3, -0.15, 0], colors = { Rock = [0.38, 0.35, 0.31] } },
+    { model = "FBX/Rock_2.fbx", scale = 0.6, loc = [0.0, 0.4, 0], colors = { Rock = [0.45, 0.41, 0.36] } },
+    { model = "FBX/Rock_5.fbx", scale = 0.42, loc = [-0.3, -0.25, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+    { model = "FBX/Rock_2.fbx", scale = 0.38, loc = [0.0, -0.35, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+    { model = "FBX/Rock_4.fbx", scale = 0.38, loc = [0.55, 0.2, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+    { model = "FBX/Rock_1.fbx", scale = 0.34, loc = [-0.05, 0.1, 0.4], colors = { Rock = [0.96, 0.74, 0.14] } },
+    { model = "FBX/Rock_3.fbx", scale = 0.30, loc = [0.3, -0.45, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+  ] },
+  { parts = [
+    { model = "FBX/Rock_4.fbx", loc = [0.25, 0.1, 0], colors = { Rock = [0.4, 0.37, 0.32] } },
+    { model = "FBX/Rock_2.fbx", scale = 0.8, loc = [-0.3, -0.05, 0], colors = { Rock = [0.45, 0.41, 0.36] } },
+    { model = "FBX/Rock_1.fbx", scale = 0.5, loc = [0.05, -0.4, 0], colors = { Rock = [0.38, 0.35, 0.31] } },
+    { model = "FBX/Rock_2.fbx", scale = 0.38, loc = [0.1, 0.35, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+    { model = "FBX/Rock_5.fbx", scale = 0.38, loc = [-0.55, -0.35, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+    { model = "FBX/Rock_3.fbx", scale = 0.34, loc = [0.5, -0.3, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+    { model = "FBX/Rock_1.fbx", scale = 0.30, loc = [0.25, 0.1, 0.5], colors = { Rock = [0.96, 0.74, 0.14] } },
+  ] },
+  { parts = [
+    { model = "FBX/Rock_5.fbx", loc = [0.0, 0.0, 0], colors = { Rock = [0.42, 0.38, 0.33] } },
+    { model = "FBX/Rock_3.fbx", scale = 0.55, loc = [-0.45, -0.2, 0], colors = { Rock = [0.45, 0.41, 0.36] } },
+    { model = "FBX/Rock_1.fbx", scale = 0.6, loc = [0.4, 0.3, 0], colors = { Rock = [0.38, 0.35, 0.31] } },
+    { model = "FBX/Rock_4.fbx", scale = 0.38, loc = [0.1, -0.4, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+    { model = "FBX/Rock_2.fbx", scale = 0.38, loc = [-0.1, 0.4, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+    { model = "FBX/Rock_1.fbx", scale = 0.32, loc = [0.0, 0.0, 0.5], colors = { Rock = [0.96, 0.74, 0.14] } },
+    { model = "FBX/Rock_3.fbx", scale = 0.30, loc = [0.6, -0.1, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+  ] },
+]
+half = [
+  { height_tiles = 0.38, parts = [
+    { model = "FBX/Rock_1.fbx", loc = [-0.2, 0.05, 0], colors = { Rock = [0.43, 0.39, 0.34] } },
+    { model = "FBX/Rock_2.fbx", scale = 0.6, loc = [0.3, -0.1, 0], colors = { Rock = [0.45, 0.41, 0.36] } },
+    { model = "FBX/Rock_5.fbx", scale = 0.38, loc = [0.0, -0.3, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+    { model = "FBX/Rock_3.fbx", scale = 0.30, loc = [-0.45, -0.1, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+  ] },
+  { height_tiles = 0.38, parts = [
+    { model = "FBX/Rock_4.fbx", loc = [0.0, 0.0, 0], colors = { Rock = [0.4, 0.37, 0.32] } },
+    { model = "FBX/Rock_1.fbx", scale = 0.5, loc = [0.4, 0.2, 0], colors = { Rock = [0.38, 0.35, 0.31] } },
+    { model = "FBX/Rock_2.fbx", scale = 0.38, loc = [-0.35, -0.25, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+    { model = "FBX/Rock_5.fbx", scale = 0.30, loc = [0.3, -0.3, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+  ] },
+  { height_tiles = 0.38, parts = [
+    { model = "FBX/Rock_5.fbx", loc = [-0.1, 0.0, 0], colors = { Rock = [0.42, 0.38, 0.33] } },
+    { model = "FBX/Rock_2.fbx", scale = 0.5, loc = [0.35, -0.15, 0], colors = { Rock = [0.45, 0.41, 0.36] } },
+    { model = "FBX/Rock_1.fbx", scale = 0.38, loc = [0.0, -0.4, 0.0], colors = { Rock = [0.96, 0.74, 0.14] } },
+  ] },
+]
+low = [
+  { height_tiles = 0.22, parts = [{ model = "FBX/Rock_2.fbx", scale = 1.14, colors = { Rock = [0.43, 0.39, 0.34] } }, { model = "FBX/Rock_1.fbx", scale = 0.38, loc = [0.3, 0.1, 0], colors = { Rock = [0.96, 0.74, 0.14] } }] },
+  { height_tiles = 0.22, parts = [{ model = "FBX/Rock_4.fbx", scale = 0.95, colors = { Rock = [0.4, 0.37, 0.32] } }, { model = "FBX/Rock_3.fbx", scale = 0.30, loc = [-0.3, 0.1, 0], colors = { Rock = [0.96, 0.74, 0.14] } }] },
+  { height_tiles = 0.22, parts = [{ model = "FBX/Rock_5.fbx", scale = 0.95, colors = { Rock = [0.42, 0.38, 0.33] } }, { model = "FBX/Rock_1.fbx", scale = 0.30, loc = [0.35, -0.1, 0], colors = { Rock = [0.96, 0.74, 0.14] } }] },
+]
