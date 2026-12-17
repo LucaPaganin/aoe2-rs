@@ -111,7 +111,7 @@ fn draw_sprite_xf(
     ));
     let pivot = game.cam.to_screen(anchor);
     draw_texture_ex(
-        &game.art.atlas,
+        game.art.texture(sprite),
         tl.x,
         tl.y,
         tint,
@@ -141,7 +141,7 @@ fn draw_sprite_partial(game: &Game, sprite: &Sprite, anchor: WPos, frac: f32, ti
         sprite.src.h * frac,
     );
     draw_texture_ex(
-        &game.art.atlas,
+        game.art.texture(sprite),
         tl.x,
         tl.y + hidden * t,
         tint,
@@ -940,7 +940,7 @@ fn draw_overlays(game: &Game) {
 fn draw_icon(game: &Game, sprite: &Sprite, x: f32, y: f32, size: f32) {
     let scale = size / sprite.w.max(sprite.h);
     draw_texture_ex(
-        &game.art.atlas,
+        game.art.texture(sprite),
         x + (size - sprite.w * scale) / 2.0,
         y + (size - sprite.h * scale) / 2.0,
         WHITE,

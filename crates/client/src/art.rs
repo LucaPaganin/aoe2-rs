@@ -254,6 +254,8 @@ impl Canvas {
 /// sprite (from its top-left) that sits on the entity's anchor.
 #[derive(Clone, Copy, Debug)]
 pub struct Sprite {
+    /// Which atlas page holds it: 0 = world (nodes, buildings, icons), 1 = units.
+    pub page: u8,
     pub src: Rect,
     pub w: f32,
     pub h: f32,
@@ -262,6 +264,8 @@ pub struct Sprite {
 }
 
 struct Packer {
+    /// Page number stored in every sprite placed here (see `Sprite::page`).
+    page: u8,
     size: usize,
     data: Vec<u8>,
     /// Free rectangles (x, y, w, h) not yet covered by a sprite: MaxRects.
@@ -273,13 +277,17 @@ struct Packer {
     used: usize,
 }
 
-/// Atlas sizes tried in order. The web build must never crash on a full atlas:
-/// 4096² is 64 MB of GPU memory, so it is only the fallback.
+/// Atlas sizes tried in order, per page. The web build must never crash on a
+/// full atlas: 4096² is 64 MB of GPU memory, so it is only the fallback.
+/// There are two pages (world sprites, unit sheets): the 3D unit strips (walk,
+/// work, attack, death, two players) outgrew one 2048² page, and a second
+/// 2048² page (16 MB) is cheaper than one 4096² (64 MB).
 const ATLAS_SIZES: [usize; 2] = [2048, 4096];
 
 impl Packer {
-    fn new(size: usize) -> Self {
+    fn new(size: usize, page: u8) -> Self {
         Self {
+            page,
             size,
             data: vec![0; size * size * 4],
             free: vec![(0, 0, size, size)],
@@ -362,6 +370,7 @@ impl Packer {
         let Some((fx, fy, _, _)) = best else {
             self.overflow = true;
             return Sprite {
+                page: self.page,
                 src: Rect::new(0.0, 0.0, 1.0, 1.0),
                 w: wt,
                 h: ht,
@@ -378,6 +387,7 @@ impl Packer {
         }
         let src = Rect::new(sx as f32, sy as f32, w as f32, h as f32);
         Sprite {
+            page: self.page,
             src,
             w: wt,
             h: ht,
@@ -438,7 +448,10 @@ impl Packer {
 }
 
 pub struct Art {
+    /// Atlas page 0: nodes, buildings, scaffolds, icons.
     pub atlas: Texture2D,
+    /// Atlas page 1: unit sheets and work strips.
+    pub unit_atlas: Texture2D,
     pub terrain: Texture2D,
     /// World objects: per kind, stages (full first, most depleted last), each
     /// a list of variants picked by entity id.
@@ -474,7 +487,7 @@ struct Packed {
 }
 
 /// Paints and packs every sprite into `p` (CPU only, no GPU or world needed).
-fn pack_all(p: &mut Packer) -> Packed {
+fn pack_all(p: &mut Packer, up: &mut Packer) -> Packed {
     let mut nodes = HashMap::new();
     nodes.insert(
         NodeKind::Tree,
@@ -535,7 +548,7 @@ fn pack_all(p: &mut Packer) -> Packed {
         }
         for (variant, list) in [(0u8, sheets::SHEETS), (1u8, sheets::SHEETS_ALT)] {
             for &(kind, view, png) in list {
-                let strip = pack_strip(p, png, player);
+                let strip = pack_strip(up, png, player);
                 sheet_frames.insert((kind, variant, view), strip.len() as u8);
                 for (frame, sprite) in strip.into_iter().enumerate() {
                     sheet_units.insert((kind, variant, player, view, frame as u8), sprite);
@@ -544,7 +557,7 @@ fn pack_all(p: &mut Packer) -> Packed {
         }
         for (variant, list) in [(0u8, sheets::WORK_SHEETS), (1u8, sheets::WORK_SHEETS_ALT)] {
             for &(kind, work, view, png) in list {
-                let strip = pack_strip(p, png, player);
+                let strip = pack_strip(up, png, player);
                 work_frames.insert((kind, variant, work, view), strip.len() as u8);
                 for (frame, sprite) in strip.into_iter().enumerate() {
                     work_units.insert((kind, variant, work, player, view, frame as u8), sprite);
@@ -559,7 +572,7 @@ fn pack_all(p: &mut Packer) -> Packed {
             }
             for frame in 0..WALK_FRAMES {
                 let (canvas, ax, ay) = paint_unit(kind, pc, frame);
-                units.insert((kind, player, frame), p.add(canvas, ax, ay));
+                units.insert((kind, player, frame), up.add(canvas, ax, ay));
             }
         }
     }
@@ -599,26 +612,44 @@ fn pack_strip(p: &mut Packer, png: &[u8], player: u8) -> Vec<Sprite> {
         .collect()
 }
 
-/// Packs into the smallest atlas of `ATLAS_SIZES` that fits everything.
-fn pack_fitting() -> (Packer, Packed) {
-    for &size in &ATLAS_SIZES {
-        let mut p = Packer::new(size);
-        let packed = pack_all(&mut p);
-        if !p.overflow {
-            return (p, packed);
+/// Packs both pages, each into the smallest size of `ATLAS_SIZES` that fits it.
+fn pack_fitting() -> (Packer, Packer, Packed) {
+    let (mut i0, mut i1) = (0, 0);
+    loop {
+        let mut world = Packer::new(ATLAS_SIZES[i0], 0);
+        let mut units = Packer::new(ATLAS_SIZES[i1], 1);
+        let packed = pack_all(&mut world, &mut units);
+        if !world.overflow && !units.overflow {
+            return (world, units, packed);
         }
-        eprintln!("sprite atlas {size}x{size} is full, trying a bigger one");
+        for (name, pk, i) in [("world", &world, &mut i0), ("unit", &units, &mut i1)] {
+            if pk.overflow {
+                eprintln!(
+                    "sprite atlas page {name} {0}x{0} is full, trying a bigger one",
+                    pk.size
+                );
+                *i += 1;
+                assert!(
+                    *i < ATLAS_SIZES.len(),
+                    "{name} sprites do not fit in a {0}x{0} atlas",
+                    ATLAS_SIZES[ATLAS_SIZES.len() - 1]
+                );
+            }
+        }
     }
-    panic!("sprites do not fit in a {0}x{0} atlas", ATLAS_SIZES[1]);
 }
 
 impl Art {
     pub fn new(world: &World) -> Self {
-        let (p, packed) = pack_fitting();
-        let atlas = Texture2D::from_rgba8(p.size as u16, p.size as u16, &p.data);
-        atlas.set_filter(FilterMode::Linear);
+        let (world_page, unit_page, packed) = pack_fitting();
+        let page = |p: &Packer| {
+            let t = Texture2D::from_rgba8(p.size as u16, p.size as u16, &p.data);
+            t.set_filter(FilterMode::Linear);
+            t
+        };
         Self {
-            atlas,
+            atlas: page(&world_page),
+            unit_atlas: page(&unit_page),
             terrain: bake_terrain(world),
             nodes: packed.nodes,
             buildings: packed.buildings,
@@ -629,6 +660,15 @@ impl Art {
             work_units: packed.work_units,
             work_frames: packed.work_frames,
             icons: packed.icons,
+        }
+    }
+
+    /// The atlas page texture a sprite lives on.
+    pub fn texture(&self, sprite: &Sprite) -> &Texture2D {
+        if sprite.page == 0 {
+            &self.atlas
+        } else {
+            &self.unit_atlas
         }
     }
 
@@ -1854,16 +1894,23 @@ mod tests {
     /// so the fallback to 4096 (64 MB) is a conscious choice, not a surprise.
     #[test]
     fn atlas_fits_default_size() {
-        let mut p = Packer::new(ATLAS_SIZES[0]);
-        pack_all(&mut p);
-        let fill = p.used as f32 / (p.size * p.size) as f32;
-        eprintln!(
-            "atlas {0}x{0}: {1:.1}% of pixels used",
-            p.size,
-            fill * 100.0
-        );
-        assert!(!p.overflow, "sprites overflow the {0}x{0} atlas", p.size);
-        assert!(fill < 0.85, "atlas is {:.0}% full", fill * 100.0);
+        let mut world = Packer::new(ATLAS_SIZES[0], 0);
+        let mut units = Packer::new(ATLAS_SIZES[0], 1);
+        pack_all(&mut world, &mut units);
+        for (name, p) in [("world", &world), ("units", &units)] {
+            let fill = p.used as f32 / (p.size * p.size) as f32;
+            eprintln!(
+                "atlas page {name} {0}x{0}: {1:.1}% of pixels used",
+                p.size,
+                fill * 100.0
+            );
+            assert!(
+                !p.overflow,
+                "{name} sprites overflow the {0}x{0} page",
+                p.size
+            );
+            assert!(fill < 0.85, "{name} page is {:.0}% full", fill * 100.0);
+        }
     }
 
     #[test]
@@ -1875,7 +1922,7 @@ mod tests {
         let (top, bottom, half) = opaque_bounds(&px, 8).unwrap();
         assert_eq!((top, bottom), (3, 3));
         assert_eq!(half, 2, "pixel 2 spans columns 2..4, 2 px from the centre");
-        let mut p = Packer::new(64);
+        let mut p = Packer::new(64, 0);
         let s = p.place_cropped(8, &px, (top, bottom, half), 4.0 / PPU, 7.0 / PPU);
         assert_eq!(s.src.w, 4.0);
         assert!(
