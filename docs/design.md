@@ -46,7 +46,7 @@ Everything is original: name, units, buildings, art and audio.
 
 **Map:** 96×96 tiles, grass and water; trees, berry bushes, gold and stone
 mines as single-tile resource nodes. Players start in opposite corners with a
-Town Hall and 3 workers. Starting stock: 200 food, 200 wood, 100 gold, 200 stone.
+Town Hall, 3 workers and 1 Scout. Starting stock: 200 food, 200 wood, 100 gold, 200 stone.
 
 **Resources:** food, wood, gold, stone. Workers carry 10 units and drop them
 off at the nearest suitable building.
@@ -60,7 +60,12 @@ off at the nearest suitable building.
 | Pikeman | Infantry | 45 | 3 (2), +9 vs Cavalry | 0/2 | 1 | 1.6 | 40F 25W | 9 s | Iron |
 | Archer | Archer | 30 | 5 (1) | 0/0 | 4 | 1.7 | 25W 45G | 12 s | Iron |
 | Rider | Cavalry | 70 | 8 (3), +6 vs Archer | 1/2 | 1 | 2.6 | 70F 50G | 14 s | Iron |
+| Scout | Cavalry | 45 | 3 (1) | 0/1 | 1 | 3.4 | 80F (not trainable yet) | 12 s | Dawn |
 | Ram | Siege | 160 | 2 (40) | 1/8 | 1 | 1.1 | 160W 70G | 20 s | Crown |
+
+The Scout is the starting explorer: fast, sight 12 tiles, fragile. The AI keeps
+it out of its attack waves. Its art is provisional (the Rider sheets drawn at
+85%); a dedicated 3D model is still to do.
 
 **Buildings**
 

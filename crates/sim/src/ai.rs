@@ -145,7 +145,11 @@ impl AiController {
         let army: Vec<&Entity> = mine
             .iter()
             .copied()
-            .filter(|e| e.unit_kind().is_some_and(|k| k.is_military()))
+            .filter(|e| {
+                // The starting scout explores; it is not part of the army.
+                e.unit_kind()
+                    .is_some_and(|k| k.is_military() && k != UnitKind::Scout)
+            })
             .collect();
         let count = |k: BuildingKind| mine.iter().filter(|e| e.building_kind() == Some(k)).count();
         let pending = |k: BuildingKind| {
