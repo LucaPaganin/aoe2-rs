@@ -15,7 +15,7 @@ West views (SW, W, NW) are mirrors and are never generated.
 
 | Unit    | S  | SE | E  | NE | N  | Notes |
 |---------|----|----|----|----|----|-------|
-| Soldier | ✅ | ✅ | ✅ | ✅ | ✅ | Front sheet is the style reference for every unit. |
+| Soldier | ✅ | ✅ | ✅ | ✅ | ✅ | Now the 3D footman (`tools/blender/footman.py`, docs/sprite-footman.md): walk, attack and death strips replace the Gemini sheet. |
 | Worker  | ✅ | ✅ | ✅ | ✅ | ✅ | Second version (brown trousers, rolled sleeves); replaced the first S/SE/E. |
 | Pikeman | ✅ | ✅ | ✅ | ✅ | ✅ | |
 | Archer  | ✅ | ✅ | ✅ | ✅ | ✅ | SE and NE regenerated with the Gemini API (NE is now a three-quarter back view, distinct from N). |

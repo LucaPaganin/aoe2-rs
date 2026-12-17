@@ -57,6 +57,8 @@ pub fn cycle_len(kind: UnitKind) -> f32 {
         UnitKind::Ram => 0.33,
         // Measured on the mocap walk (`tools/blender/villager.py` report): 0.58 tiles.
         UnitKind::Worker => 0.6,
+        // Same body and clip as the worker (`tools/blender/footman.py` report): 0.58 tiles.
+        UnitKind::Soldier => 0.58,
         _ => 0.75,
     }
 }
