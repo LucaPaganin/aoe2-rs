@@ -459,6 +459,20 @@ fn draw_entities(game: &Game) -> usize {
                         );
                     }
                 }
+                if e.is_complete() && !e.garrison.is_empty() && e.owner == Some(game.me) {
+                    // Units sheltering inside are out of sight: show how many.
+                    let label = format!("{}", e.garrison.len());
+                    let d = measure_text(&label, None, 18, 1.0);
+                    let (bx, by) = (s.x + w * 0.5, s.y + r.h as f32 * t - 4.0);
+                    draw_rectangle(
+                        bx - d.width * 0.5 - 6.0,
+                        by - 15.0,
+                        d.width + 12.0,
+                        20.0,
+                        Color::new(0.05, 0.07, 0.12, 0.8),
+                    );
+                    shadow_text(&label, bx - d.width * 0.5, by, 18.0, WHITE);
+                }
                 if selected || (e.hp < e.max_hp && e.is_complete()) {
                     bar(
                         s.x + w * 0.1,
