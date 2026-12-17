@@ -61,7 +61,8 @@ pub fn cycle_len(kind: UnitKind) -> f32 {
         UnitKind::Soldier => 0.58,
         // Same body and clip again (`tools/blender/pikeman.py` report): 0.58 tiles.
         UnitKind::Pikeman => 0.58,
-        _ => 0.75,
+        // Same body and clip once more (`tools/blender/archer.py` report): 0.58 tiles.
+        UnitKind::Archer => 0.58,
     }
 }
 

@@ -837,34 +837,37 @@ fn draw_effects(game: &Game) {
         let b = cam.to_screen(fx.to);
         let k = 1.0 - fx.ttl / 0.25;
         if fx.ranged {
+            // The arrow leaves the bow at shoulder height (0.62 tile, the archer sprite's bow hand) and
+            // comes down on the target's chest; the same arrow as in the archer sheets: wood shaft,
+            // steel head, three pale vanes (two show from the side).
             let arc = |k: f32| {
                 let p = a + (b - a) * k;
-                p - vec2(
-                    0.0,
-                    (k * std::f32::consts::PI).sin() * 0.6 * t + 0.3 * t * (1.0 - k),
-                )
+                let height = 0.62 * (1.0 - k) + 0.30 * k + (k * std::f32::consts::PI).sin() * 0.5;
+                p - vec2(0.0, height * t)
             };
             let head = arc(k);
             let tail = arc((k - 0.08).max(0.0));
             let d = (head - tail).normalize_or_zero();
-            let tail = head - d * 0.35 * t;
-            draw_line(
-                tail.x,
-                tail.y,
-                head.x,
-                head.y,
-                1.6,
-                Color::new(0.45, 0.3, 0.15, 1.0),
+            let len = 0.35 * t; // 0.78 m
+            let tail = head - d * len;
+            let n = vec2(-d.y, d.x);
+            let wood = Color::new(0.62, 0.45, 0.25, 1.0);
+            let thick = (0.03 * t).max(1.5);
+            draw_line(tail.x, tail.y, head.x, head.y, thick, wood);
+            let vane = Color::new(0.96, 0.95, 0.92, 1.0);
+            for sgn in [-1.0f32, 1.0] {
+                let root = tail + d * (0.08 * t);
+                let tip = tail + d * (0.01 * t) + n * (sgn * 0.045 * t);
+                draw_line(root.x, root.y, tip.x, tip.y, thick, vane);
+            }
+            let steel = Color::new(0.70, 0.69, 0.67, 1.0);
+            let base = head - d * (0.05 * t);
+            draw_triangle(
+                head + d * (0.03 * t),
+                base + n * (0.022 * t),
+                base - n * (0.022 * t),
+                steel,
             );
-            draw_line(
-                tail.x,
-                tail.y,
-                tail.x - d.x * 3.0 + d.y * 3.0,
-                tail.y - d.y * 3.0 - d.x * 3.0,
-                1.5,
-                WHITE,
-            );
-            draw_circle(head.x, head.y, 1.8, Color::new(0.85, 0.85, 0.9, 1.0));
         } else {
             let alpha = fx.ttl * 4.0;
             let p = b - vec2(0.0, 0.25 * t);

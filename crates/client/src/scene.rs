@@ -88,6 +88,23 @@ pub fn gallery() -> (World, Vec<(EntityId, u8)>) {
     (world, pins)
 }
 
+/// Two lines of archers 3.5 tiles apart (range 4): they shoot each other as soon as the world runs,
+/// so the shot strips and the arrows in flight can be looked at (`--scene duel`).
+pub fn duel() -> World {
+    let mut world = World::new(
+        Map::new(24, 20),
+        &["Blue", "Red"],
+        Stock::new(200, 200, 100, 200),
+    );
+    world.set_fog(false);
+    for i in 0..4 {
+        let y = 6.0 + 2.0 * i as f32;
+        world.spawn_unit(0, UnitKind::Archer, Vec2::new(8.0, y));
+        world.spawn_unit(1, UnitKind::Archer, Vec2::new(11.5, y + 0.4));
+    }
+    world
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

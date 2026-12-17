@@ -1157,7 +1157,7 @@ fn window_conf() -> Conf {
 
 #[macroquad::main(window_conf)]
 async fn main() {
-    // Usage: ferrum-realms [seed] [--ai easy|normal|hard] [--spectate] [--fog] [--nofog] [--speed N] [--zoom Z] [--look X Y] [--perf] [--stress N] [--scene gallery]
+    // Usage: ferrum-realms [seed] [--ai easy|normal|hard] [--spectate] [--fog] [--nofog] [--speed N] [--zoom Z] [--look X Y] [--perf] [--stress N] [--scene gallery|duel]
     // In the browser the options come from the page URL (see `platform`).
     let args = platform::args();
     let seed = args
@@ -1243,6 +1243,12 @@ async fn main() {
         g.reveal_all = true;
         g.pins = pins;
         g.cam.center_on(WPos::new(13.0, 8.0));
+        g
+    } else if value("--scene").as_deref() == Some("duel") {
+        // Two lines of archers shooting each other (shot strips, arrows in flight).
+        let mut g = Game::from_world(scene::duel(), seed, 0, false);
+        g.reveal_all = true;
+        g.cam.center_on(WPos::new(10.0, 9.0));
         g
     } else {
         Game::new(seed, spectate)
