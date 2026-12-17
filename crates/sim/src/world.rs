@@ -28,7 +28,7 @@ const SEPARATION_REACH: f32 = 0.7;
 const VISION_INTERVAL: u64 = 4;
 /// How far a gatherer looks for a new node when its current one runs out.
 const NODE_SEARCH_RADIUS: f32 = 10.0;
-/// How far from the edge of a resource a gathering worker stands, in tiles.
+/// How far from the edge of a resource or building site a working worker stands, in tiles.
 const WORK_STANDOFF: f32 = 0.2;
 /// How far a worker looks for the next construction after finishing one.
 const SITE_SEARCH_RADIUS: f32 = 12.0;
@@ -2317,6 +2317,7 @@ impl World {
         };
         match self.approach(e, rect, 1, speed) {
             Approach::Arrived => {
+                self.close_in(e, rect, speed);
                 let s = self.entities.get_mut(&site).unwrap();
                 let delta = DT / kind.stats().build_time;
                 s.progress = (s.progress + delta).min(1.0);
@@ -3851,6 +3852,34 @@ mod tests {
             gap < WORK_STANDOFF + 0.05,
             "worker stands {gap} tiles from the tree"
         );
+    }
+
+    #[test]
+    fn builders_stand_right_next_to_the_site() {
+        let mut w = world();
+        w.set_fog(false);
+        let site = w
+            .spawn_building(0, BuildingKind::House, TilePos::new(20, 6), false)
+            .unwrap();
+        let u = w.spawn_unit(0, UnitKind::Worker, Vec2::new(17.5, 9.5));
+        w.issue(
+            0,
+            Command::Construct {
+                units: vec![u],
+                site,
+            },
+        )
+        .unwrap();
+        run(&mut w, 6.0);
+        let (pos, rect) = (w.entities[&u].pos, w.entities[&site].rect);
+        let dx = (rect.x as f32 - pos.x)
+            .max(pos.x - (rect.x + rect.w) as f32)
+            .max(0.0);
+        let dy = (rect.y as f32 - pos.y)
+            .max(pos.y - (rect.y + rect.h) as f32)
+            .max(0.0);
+        assert!(w.entities[&site].progress > 0.0, "worker is building");
+        assert!((dx * dx + dy * dy).sqrt() < WORK_STANDOFF + 0.05);
     }
 
     #[test]
