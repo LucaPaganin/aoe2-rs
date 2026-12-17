@@ -4,6 +4,7 @@
     python tools/blender/villager_sheet.py DIR OUT.png --game ZOOM  (in-game scale composite)
     python tools/blender/villager_sheet.py --export DIR ASSETS_DIR   [PREFIX]  (strips for the game; PREFIX workerf for the woman)
     python tools/blender/villager_sheet.py --export-footman DIR ASSETS_DIR     (soldier walk, attack, death strips)
+    python tools/blender/villager_sheet.py --export-pikeman DIR ASSETS_DIR     (pikeman walk, attack, death strips)
 """
 
 import glob
@@ -60,8 +61,11 @@ NAMES = {"build": "worker_build_{v}", "forage": "worker_forage_{v}", "farm": "wo
 FOOTMAN_NAMES = {"walk": ("soldier_{v}", ("s", "se", "e", "ne", "n")), "attack": ("soldier_attack_{v}", ("s", "se", "e", "ne", "n")), "death": ("soldier_death_{v}", ("e",))}
 
 
-def export_footman(d, outdir):
-    for anim, (name, views) in FOOTMAN_NAMES.items():
+PIKEMAN_NAMES = {"walk": ("pikeman_{v}", ("s", "se", "e", "ne", "n")), "attack": ("pikeman_attack_{v}", ("s", "se", "e", "ne", "n")), "death": ("pikeman_death_{v}", ("e",))}
+
+
+def export_footman(d, outdir, names=FOOTMAN_NAMES):
+    for anim, (name, views) in names.items():
         for v in views:
             fr = row(d, f"{anim}:{v}")
             strip = Image.new("RGBA", (160 * len(fr), 160), (0, 0, 0, 0))
@@ -88,6 +92,8 @@ if __name__ == "__main__":
     d, out = sys.argv[1], sys.argv[2]
     if d == "--export-footman":
         export_footman(out, sys.argv[3])
+    elif d == "--export-pikeman":
+        export_footman(out, sys.argv[3], PIKEMAN_NAMES)
     elif d == "--export":
         export(out, sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else "worker")
     elif sys.argv[3] == "--game":
