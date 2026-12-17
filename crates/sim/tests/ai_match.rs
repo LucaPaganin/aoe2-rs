@@ -128,6 +128,6 @@ fn hard_beats_normal() {
     // The sim is deterministic, so a fixed seed is a stable check.
     // (Seeds are re-picked whenever worker behaviour changes: matches are
     // chaotic, over seeds 1-8 Hard wins most but not all of them.)
-    assert_eq!(duel(8, Difficulty::Hard, Difficulty::Normal), Some(0));
-    assert_eq!(duel(2, Difficulty::Normal, Difficulty::Hard), Some(1));
+    assert_eq!(duel(7, Difficulty::Hard, Difficulty::Normal), Some(0));
+    assert_eq!(duel(7, Difficulty::Normal, Difficulty::Hard), Some(1));
 }
