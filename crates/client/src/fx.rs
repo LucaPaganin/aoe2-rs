@@ -158,8 +158,22 @@ impl Fx {
             .filter(|id| !f.world.entities.contains_key(id))
             .copied()
             .collect();
+        // A unit that walked into a building is out of `entities` but alive:
+        // it must not get a death sound, dust or corpse.
+        let sheltered: std::collections::BTreeSet<EntityId> = if gone.is_empty() {
+            Default::default()
+        } else {
+            f.world
+                .entities
+                .values()
+                .flat_map(|b| b.garrison.iter().map(|u| u.id))
+                .collect()
+        };
         for id in gone {
             if let Some(u) = self.units.remove(&id) {
+                if sheltered.contains(&id) {
+                    continue;
+                }
                 if visible(u.pos) {
                     self.events.push((Sfx::Death, Some(u.pos)));
                     for _ in 0..4 {
