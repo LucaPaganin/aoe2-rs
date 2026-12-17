@@ -628,9 +628,15 @@ fn draw_sails(game: &Game, anchor: WPos, overhang: f32) {
 fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
     let owner = e.owner.unwrap_or(0);
     let anim = game.anim.get(&e.id).copied().unwrap_or_default();
-    let (mut sprite, mut flip) = game
-        .art
-        .unit(k, owner, anim.dir8, anim.facing_left, anim.frame());
+    // Half of the workers are women (variant 1 of the worker sheets), by entity id.
+    let variant = if k == UnitKind::Worker {
+        (e.id.0 % 2) as u8
+    } else {
+        0
+    };
+    let (mut sprite, mut flip) =
+        game.art
+            .unit_v(k, variant, owner, anim.dir8, anim.facing_left, anim.frame());
     // Poses: strikes are driven by the attack cooldown (1 right after a hit,
     // counting down to 0 when ready again); work is a looping swing.
     let dir = if anim.facing_left { -1.0 } else { 1.0 };
@@ -665,7 +671,7 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
     };
     let work_sheet = work_kind.and_then(|w| {
         game.art
-            .work_frame(k, w, owner, anim.dir8, anim.work_phase(e.id))
+            .work_frame(k, variant, w, owner, anim.dir8, anim.work_phase(e.id))
     });
     if let Some((s, f)) = work_sheet {
         (sprite, flip) = (s, f);
@@ -681,9 +687,9 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
                 ResourceKind::Stone => WorkKind::CarryStone,
             };
             if amount > 0.5 {
-                if let Some((s, f)) = game
-                    .art
-                    .carry_frame(k, load, owner, anim.dir8, anim.frame())
+                if let Some((s, f)) =
+                    game.art
+                        .carry_frame(k, variant, load, owner, anim.dir8, anim.frame())
                 {
                     (sprite, flip) = (s, f);
                 }

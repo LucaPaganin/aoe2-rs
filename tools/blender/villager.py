@@ -39,14 +39,19 @@ DIRS = {"s": 0, "se": 45, "e": 90, "ne": 135, "n": 180, "nw": 225, "w": 270, "sw
 # The game's walk sheets hold 4 poses: 0 and 2 are the passing poses (feet together),
 # 1 and 3 the contact poses (`anim.rs`), so walking clips start at the passing pose.
 ANIMS = {
-    "idle": ("Rig|Rig|Idle_Loop", 4, False),
-    "walk": ("Rig|Rig|Walk_Formal_Loop", 4, True),
-    "carry": ("Walk_Carry_Loop", 4, True),
-    "chop": ("TreeChopping_Loop", 8, False),
-    "mine": ("TreeChopping_Loop", 8, False),  # same overhead swing, pickaxe in hand
-    "carry_food": ("Walk_Carry_Loop", 4, True),
-    "carry_gold": ("Walk_Carry_Loop", 4, True),
-    "carry_stone": ("Walk_Carry_Loop", 4, True),
+    "idle": ("Rig|Rig|Idle_Loop", 4, False, {}),
+    "walk": ("Rig|Rig|Walk_Formal_Loop", 4, True, {}),
+    "carry": ("Walk_Carry_Loop", 4, True, {}),
+    "carry_food": ("Walk_Carry_Loop", 4, True, {}),
+    "carry_gold": ("Walk_Carry_Loop", 4, True, {}),
+    "carry_stone": ("Walk_Carry_Loop", 4, True, {}),
+    "chop": ("TreeChopping_Loop", 8, False, {}),
+    "mine": ("TreeChopping_Loop", 8, False, {}),  # same overhead swing, pickaxe in hand
+    # Work loops from the free clips (no prop except the hammer). `opts`: range = part of the clip
+    # to use, pingpong = go there and back so the loop has no seam.
+    "build": ("Rig|Rig|Fixing_Kneeling", 8, False, {"range": (0.2, 0.8), "pingpong": True}),
+    "forage": ("Farm_Harvest", 8, False, {}),
+    "farm": ("Farm_PlantSeed", 8, False, {}),
 }
 
 # Palette (sRGB). Tunic is the team part (the game recolours the blue band).
@@ -68,6 +73,7 @@ POSTURE = {"deg": -12.0}  # extra backward bend of the spine for idle/walk (the 
 # Two-handed grip. Handle runs from z=-0.10 (butt) to 0.64 (head at 0.58) in tool units; the right
 # hand (the clip's own) holds high under the head, the left hand is brought to the butt end by IK.
 AXE = {"sign": 1.0, "roll": 0.0, "grip_along": 0.40, "scale": 1.2, "left_z": 0.08, "pole_r": -105.0, "pole_l": -105.0}
+HAMMER = {"sign": 1.0, "roll": 0.0}
 HAT_FOLLOW = 0.3  # how much of the head tilt the hat follows (1 = glued to the skull)
 
 
@@ -95,12 +101,12 @@ def _bpy():
     return bpy
 
 
-def load_rig():
+def load_rig(female=False):
     """UAL2 mannequin + skeleton, plus the UAL1 clips copied over (same bones)."""
     bpy = _bpy()
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.fbx(filepath=glob.glob(os.path.join(CACHE, "ual1", "*", "Unreal Engine", "AL_Standard.fbx"))[0])
-    for n in ("Rig|Rig|Idle_Loop", "Rig|Rig|Walk_Formal_Loop"):
+    for n in ("Rig|Rig|Idle_Loop", "Rig|Rig|Walk_Formal_Loop", "Rig|Rig|Fixing_Kneeling", "Rig|Rig|PickUp_Table", "Rig|Rig|Interact"):
         act = bpy.data.actions[n]
         act.use_fake_user = True
         # the FBX clips also animate the armature *object* (yaw, scale): keep bone channels only
@@ -113,8 +119,18 @@ def load_rig():
     for o in list(bpy.data.objects):
         if o.name.startswith("Icosphere"):
             bpy.data.objects.remove(o)
+    if female:
+        # same skeleton, so the male clips drive the female body unchanged
+        for a in bpy.data.actions:
+            a.use_fake_user = True
+        for o in list(bpy.data.objects):
+            bpy.data.objects.remove(o)
+        bpy.ops.import_scene.gltf(filepath=glob.glob(os.path.join(CACHE, "ual2", "*", "Female Mannequin", "Unreal-Godot", "Mannequin_F.glb"))[0])
+        for o in list(bpy.data.objects):
+            if o.name.startswith("Icosphere"):
+                bpy.data.objects.remove(o)
     arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
-    body = bpy.data.objects["Mannequin"]
+    body = bpy.data.objects["Mannequin_F" if female else "Mannequin"]
     arm.animation_data_create()
     return arm, body
 
@@ -123,8 +139,10 @@ def srgb(c):
     return tuple(((x + 0.055) / 1.055) ** 2.4 if x > 0.04045 else x / 12.92 for x in c)
 
 
-def colour_body(body, arm):
+def colour_body(body, arm, female=False):
     """Clothes = vertex colours by region. Sharp edges: one colour per face."""
+    from mathutils import Vector
+
     bpy = _bpy()
     me = body.data
     names = [g.name for g in body.vertex_groups]
@@ -139,6 +157,11 @@ def colour_body(body, arm):
 
     def region(i):
         d, co = dom[i], me.vertices[i].co
+        if female and d.startswith(("thigh", "calf", "pelvis", "spine", "clavicle", "upperarm", "root")):
+            # dress: team colour down to mid-calf; bare shins, boots below
+            if co.z > 0.50:
+                return "tunic"
+            return "boot" if co.z < 0.28 else "skin"
         if d == "Head":
             return "hair" if (co.z > htop - 0.07 or (co.y > hy + 0.03 and co.z > htop - 0.14)) else "skin"
         if d == "neck_01":
@@ -156,6 +179,16 @@ def colour_body(body, arm):
         return "trouser"
 
     reg = [region(i) for i in range(len(dom))]
+    if female:
+        # flare the skirt: push dress vertices outwards, more towards the hem
+        cy = arm.data.bones["pelvis"].head_local.y
+        for i, v in enumerate(me.vertices):
+            if reg[i] == "tunic" and dom[i].startswith(("thigh", "calf", "pelvis")) and v.co.z < 0.95:
+                k = min(1.0, (0.95 - v.co.z) / 0.45)
+                k = k * k * (3 - 2 * k)
+                d = Vector((v.co.x, v.co.y - cy, 0))
+                if d.length > 1e-4:
+                    v.co += d.normalized() * 0.07 * k
     pal = {"skin": SKIN, "hair": HAIR, "tunic": TEAM, "trouser": TROUSER, "boot": BOOT}
     col = me.color_attributes.new("Col", "FLOAT_COLOR", "CORNER")
     data = []
@@ -237,6 +270,15 @@ def ellipsoid(c, rad, segs=12, rings=6, col=STRAW, top_only=False):
             a, b = j * segs + i, j * segs + (i + 1) % segs
             f.append([a, (j + 1) * segs + i, (j + 1) * segs + (i + 1) % segs, b][::-1])
     return [(v, f, col, False)]
+
+
+def make_kerchief(htop, hy, hx):
+    """Women's headwear: cream kerchief with a knot, and a ponytail down the back."""
+    CREAM = (0.93, 0.88, 0.74)
+    p = ellipsoid((hx, hy, htop - 0.05), (0.104, 0.116, 0.090), col=CREAM, top_only=True)
+    p += ellipsoid((hx, hy + 0.115, htop - 0.07), (0.04, 0.035, 0.035), col=CREAM)
+    p += ellipsoid((hx, hy + 0.10, htop - 0.19), (0.05, 0.055, 0.15), col=HAIR)
+    return mesh_from("hat", p)
 
 
 def make_hat(htop, hy, hx):
@@ -329,6 +371,14 @@ def make_loads():
         "carry_gold": mesh_from("load_gold", gold),
         "carry_stone": mesh_from("load_stone", stone),
     }
+
+
+def make_hammer():
+    """Builder's mallet in tool-local coords: handle along +Z, head across it."""
+    handle = cyl((0, 0, 0.14), (0, 0, 1), 0.02, 0.40, segs=8, side=WOOD, cap=WOOD)
+    head = box((0, 0, 0.34), (0.20, 0.09, 0.09), STEEL)
+    head += box((0, 0, 0.34), (0.205, 0.07, 0.07), BELT)  # leather-wrapped middle
+    return mesh_from("hammer", handle + head)
 
 
 def make_pick():
@@ -455,6 +505,9 @@ def main(argv):
         samples = int(argv[argv.index("--samples") + 1])
     if "--posture" in argv:
         POSTURE["deg"] = float(argv[argv.index("--posture") + 1])
+    for k2 in ("sign", "roll"):
+        if f"--hammer-{k2}" in argv:
+            HAMMER[k2] = float(argv[argv.index(f"--hammer-{k2}") + 1])
     for sd in ("r", "l"):
         if f"--pole-{sd}" in argv:
             AXE["pole_" + sd] = float(argv[argv.index(f"--pole-{sd}") + 1])
@@ -469,15 +522,17 @@ def main(argv):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import style
 
-    arm, body = load_rig()
-    htop, hy = colour_body(body, arm)
+    female = "--female" in argv
+    arm, body = load_rig(female)
+    htop, hy = colour_body(body, arm, female)
     hx = sum(v.co.x for v in body.data.vertices if v.co.z > htop - 0.1) / max(1, sum(1 for v in body.data.vertices if v.co.z > htop - 0.1))
     arm.rotation_mode = "XYZ"
-    hat, belt, axe, bundle = make_hat(htop, hy, hx), make_belt(arm, body), make_axe(), make_bundle()
+    hat, belt, axe, bundle = (make_kerchief if female else make_hat)(htop, hy, hx), make_belt(arm, body), make_axe(), make_bundle()
     hat_pivot = Vector((hx, hy, htop - 0.05))
     pick = make_pick()
     loads = make_loads()
-    objs = [body, hat, belt, axe, bundle, pick, *loads.values()]
+    hammer = make_hammer()
+    objs = [body, hat, belt, axe, bundle, pick, hammer, *loads.values()]
     toon, mask = make_materials(objs)
     sc = setup_scene(samples)
     bones = arm.data.bones
@@ -518,6 +573,14 @@ def main(argv):
         basis = Matrix((x, y, z)).transposed().to_4x4()
         return Matrix.Translation(g) @ basis @ Matrix.Scale(AXE["scale"], 4) @ Matrix.Translation((0, 0, -AXE["grip_along"]))
 
+    # One-handed hammer: tool z axis along the knuckle line of the right hand.
+    kn = (bones["pinky_01_r"].head_local - bones["index_01_r"].head_local).normalized() * HAMMER["sign"]
+    gp = bones["hand_r"].head_local.lerp(bones["middle_01_r"].head_local, 0.5)
+    hx_ = (Vector((0, 0, 1)) - kn * kn.z).normalized()
+    hx_ = Matrix.Rotation(math.radians(HAMMER["roll"]), 3, kn) @ hx_
+    hbasis = Matrix((hx_, kn.cross(hx_), kn)).transposed().to_4x4()
+    hammer_off = rest_offset("hand_r", Matrix.Translation(gp) @ hbasis @ Matrix.Scale(1.2, 4) @ Matrix.Translation((0, 0, -0.10)))
+
     # Both hands by IK; targets and elbow poles are empties.
     mk = lambda n, par=None: (lambda o: (bpy.context.collection.objects.link(o), setattr(o, "parent", par), o)[2])(bpy.data.objects.new(n, None))
     iks = {}
@@ -536,7 +599,7 @@ def main(argv):
         return arm.matrix_world @ arm.pose.bones[name].matrix
 
     def place(anim, u=0.0):
-        for o in (hat, belt, axe, bundle, pick, *loads.values()):
+        for o in (hat, belt, axe, bundle, pick, hammer, *loads.values()):
             o.hide_render = True
         hat.hide_render = belt.hide_render = False
         full = pb_world("Head") @ head_off
@@ -564,6 +627,9 @@ def main(argv):
         else:
             for c, _ in iks.values():
                 c.influence = 0.0
+        if anim == "build":
+            hammer.hide_render = False
+            hammer.matrix_world = pb_world("hand_r") @ hammer_off
         if anim.startswith("carry"):
             load = bundle if anim == "carry" else loads[anim]
             load.hide_render = False
@@ -579,12 +645,14 @@ def main(argv):
     report = []
     ik_err, elbow_drop = [], []
     for anim in anims:
-        aname, nfr, aligned = ANIMS[anim]
+        aname, nfr, aligned, opts = ANIMS[anim]
         act = bpy.data.actions[aname]
         arm.animation_data.action = act
         if act.slots:
             arm.animation_data.action_slot = act.slots[0]
         f0, f1 = act.frame_range
+        if "range" in opts:
+            f0, f1 = f0 + (f1 - f0) * opts["range"][0], f0 + (f1 - f0) * opts["range"][1]
         span = f1 - f0
         if aligned:
             # start on the passing pose: feet closest together along the walking axis
@@ -606,7 +674,10 @@ def main(argv):
         for d in dirs:
             arm.rotation_euler = Euler((0, 0, math.radians(DIRS[d])))
             for i in range(nfr):
-                f = f0 + span * i / nfr
+                tt = i / nfr
+                if opts.get("pingpong"):
+                    tt = 1 - abs(2 * tt - 1)
+                f = f0 + span * tt
                 sc.frame_set(int(f), subframe=f - int(f))
                 if anim in ("idle", "walk") and POSTURE["deg"]:
                     for bn in ("spine_01", "spine_02", "spine_03"):

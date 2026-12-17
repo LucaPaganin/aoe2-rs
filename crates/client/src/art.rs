@@ -448,12 +448,12 @@ pub struct Art {
     pub scaffolds: HashMap<i32, Sprite>,
     pub units: HashMap<(UnitKind, u8, u8), Sprite>,
     /// Sheet-based units (`sheets.rs`): (kind, player, view, frame).
-    pub sheet_units: HashMap<(UnitKind, u8, View, u8), Sprite>,
+    pub sheet_units: HashMap<(UnitKind, u8, u8, View, u8), Sprite>,
     /// Walk frames per (kind, view) sheet.
-    pub sheet_frames: HashMap<(UnitKind, View), u8>,
+    pub sheet_frames: HashMap<(UnitKind, u8, View), u8>,
     /// Work strips (`sheets::WORK_SHEETS`): (kind, work, player, view, frame).
-    pub work_units: HashMap<(UnitKind, WorkKind, u8, View, u8), Sprite>,
-    pub work_frames: HashMap<(UnitKind, WorkKind, View), u8>,
+    pub work_units: HashMap<(UnitKind, u8, WorkKind, u8, View, u8), Sprite>,
+    pub work_frames: HashMap<(UnitKind, u8, WorkKind, View), u8>,
     pub icons: HashMap<ResourceKind, Sprite>,
 }
 
@@ -466,10 +466,10 @@ struct Packed {
     buildings: HashMap<(BuildingKind, u8), Sprite>,
     scaffolds: HashMap<i32, Sprite>,
     units: HashMap<(UnitKind, u8, u8), Sprite>,
-    sheet_units: HashMap<(UnitKind, u8, View, u8), Sprite>,
-    sheet_frames: HashMap<(UnitKind, View), u8>,
-    work_units: HashMap<(UnitKind, WorkKind, u8, View, u8), Sprite>,
-    work_frames: HashMap<(UnitKind, WorkKind, View), u8>,
+    sheet_units: HashMap<(UnitKind, u8, u8, View, u8), Sprite>,
+    sheet_frames: HashMap<(UnitKind, u8, View), u8>,
+    work_units: HashMap<(UnitKind, u8, WorkKind, u8, View, u8), Sprite>,
+    work_frames: HashMap<(UnitKind, u8, WorkKind, View), u8>,
     icons: HashMap<ResourceKind, Sprite>,
 }
 
@@ -533,18 +533,22 @@ fn pack_all(p: &mut Packer) -> Packed {
             };
             buildings.insert((kind, player), sprite);
         }
-        for &(kind, view, png) in sheets::SHEETS {
-            let strip = pack_strip(p, png, player);
-            sheet_frames.insert((kind, view), strip.len() as u8);
-            for (frame, sprite) in strip.into_iter().enumerate() {
-                sheet_units.insert((kind, player, view, frame as u8), sprite);
+        for (variant, list) in [(0u8, sheets::SHEETS), (1u8, sheets::SHEETS_ALT)] {
+            for &(kind, view, png) in list {
+                let strip = pack_strip(p, png, player);
+                sheet_frames.insert((kind, variant, view), strip.len() as u8);
+                for (frame, sprite) in strip.into_iter().enumerate() {
+                    sheet_units.insert((kind, variant, player, view, frame as u8), sprite);
+                }
             }
         }
-        for &(kind, work, view, png) in sheets::WORK_SHEETS {
-            let strip = pack_strip(p, png, player);
-            work_frames.insert((kind, work, view), strip.len() as u8);
-            for (frame, sprite) in strip.into_iter().enumerate() {
-                work_units.insert((kind, work, player, view, frame as u8), sprite);
+        for (variant, list) in [(0u8, sheets::WORK_SHEETS), (1u8, sheets::WORK_SHEETS_ALT)] {
+            for &(kind, work, view, png) in list {
+                let strip = pack_strip(p, png, player);
+                work_frames.insert((kind, variant, work, view), strip.len() as u8);
+                for (frame, sprite) in strip.into_iter().enumerate() {
+                    work_units.insert((kind, variant, work, player, view, frame as u8), sprite);
+                }
             }
         }
         // Painted fallbacks only for kinds without any sheet view: they
@@ -640,45 +644,76 @@ impl Art {
         facing_left: bool,
         frame: u8,
     ) -> (&Sprite, bool) {
+        self.unit_v(kind, 0, player, dir8, facing_left, frame)
+    }
+
+    /// The sheet variant to use: `variant` when this kind has sheets for it
+    /// (the women of the worker kind are variant 1), else the base art.
+    fn variant_for(&self, kind: UnitKind, variant: u8) -> u8 {
+        let has = |v: u8| self.sheet_frames.keys().any(|k| k.0 == kind && k.1 == v);
+        if variant > 0 && has(variant) {
+            variant
+        } else {
+            0
+        }
+    }
+
+    /// `unit` for a sheet variant (see `variant_for`).
+    pub fn unit_v(
+        &self,
+        kind: UnitKind,
+        variant: u8,
+        player: u8,
+        dir8: u8,
+        facing_left: bool,
+        frame: u8,
+    ) -> (&Sprite, bool) {
+        let variant = self.variant_for(kind, variant);
         let (want, flip) = View::from_dir8(dir8);
         let best = View::ALL
             .into_iter()
-            .filter(|v| self.sheet_frames.contains_key(&(kind, *v)))
+            .filter(|v| self.sheet_frames.contains_key(&(kind, variant, *v)))
             .min_by_key(|v| (*v as i32 - want as i32).abs());
         match best {
             Some(view) => {
-                let n = self.sheet_frames[&(kind, view)].max(1);
+                let n = self.sheet_frames[&(kind, variant, view)].max(1);
                 // Front and back views are never mirrored: it would swap the
                 // hands every time the unit turns.
                 let flip = flip && !matches!(view, View::S | View::N);
-                (&self.sheet_units[&(kind, player, view, frame % n)], flip)
+                (
+                    &self.sheet_units[&(kind, variant, player, view, frame % n)],
+                    flip,
+                )
             }
             None => (&self.units[&(kind, player, frame)], facing_left),
         }
     }
 
-    /// Sprite of a world object. `frac` is what is left of it (`0..=1`); it
-    /// picks the depletion stage (see `node_stage`).
     /// Frame of a work animation (`phase` in `0..1` is the loop position), or
     /// `None` when that unit has no sheet for it (the caller falls back to
     /// the walk frame with a procedural lean).
     pub fn work_frame(
         &self,
         kind: UnitKind,
+        variant: u8,
         work: WorkKind,
         player: u8,
         dir8: u8,
         phase: f32,
     ) -> Option<(&Sprite, bool)> {
+        let variant = self.variant_for(kind, variant);
         let (want, flip) = View::from_dir8(dir8);
         let view = View::ALL
             .into_iter()
-            .filter(|v| self.work_frames.contains_key(&(kind, work, *v)))
+            .filter(|v| self.work_frames.contains_key(&(kind, variant, work, *v)))
             .min_by_key(|v| (*v as i32 - want as i32).abs())?;
-        let n = self.work_frames[&(kind, work, view)].max(1);
+        let n = self.work_frames[&(kind, variant, work, view)].max(1);
         let frame = ((phase.rem_euclid(1.0) * n as f32) as u8).min(n - 1);
         let flip = flip && !matches!(view, View::S | View::N);
-        Some((&self.work_units[&(kind, work, player, view, frame)], flip))
+        Some((
+            &self.work_units[&(kind, variant, work, player, view, frame)],
+            flip,
+        ))
     }
 
     /// Frame of a carry strip (`work` is one of the `Carry*` kinds; the load is
@@ -687,20 +722,22 @@ impl Art {
     pub fn carry_frame(
         &self,
         kind: UnitKind,
+        variant: u8,
         work: WorkKind,
         player: u8,
         dir8: u8,
         frame: u8,
     ) -> Option<(&Sprite, bool)> {
+        let variant = self.variant_for(kind, variant);
         let (want, flip) = View::from_dir8(dir8);
         let view = View::ALL
             .into_iter()
-            .filter(|v| self.work_frames.contains_key(&(kind, work, *v)))
+            .filter(|v| self.work_frames.contains_key(&(kind, variant, work, *v)))
             .min_by_key(|v| (*v as i32 - want as i32).abs())?;
-        let n = self.work_frames[&(kind, work, view)].max(1);
+        let n = self.work_frames[&(kind, variant, work, view)].max(1);
         let flip = flip && !matches!(view, View::S | View::N);
         Some((
-            &self.work_units[&(kind, work, player, view, frame % n)],
+            &self.work_units[&(kind, variant, work, player, view, frame % n)],
             flip,
         ))
     }

@@ -2,7 +2,7 @@
 
     python tools/blender/villager_sheet.py DIR OUT.png rows...   row = anim:dir  (frames) or anim:* (directions, frame 0)
     python tools/blender/villager_sheet.py DIR OUT.png --game ZOOM  (in-game scale composite)
-    python tools/blender/villager_sheet.py --export DIR ASSETS_DIR   (strips for the game)
+    python tools/blender/villager_sheet.py --export DIR ASSETS_DIR   [PREFIX]  (strips for the game; PREFIX workerf for the woman)
 """
 
 import glob
@@ -50,11 +50,11 @@ def game(d, out, zoom):
     im.convert("RGB").save(out)
 
 
-NAMES = {"walk": "worker_{v}", "chop": "worker_chop_{v}", "mine": "worker_mine_{v}", "carry": "worker_carry_{v}",
+NAMES = {"build": "worker_build_{v}", "forage": "worker_forage_{v}", "farm": "worker_farm_{v}", "walk": "worker_{v}", "chop": "worker_chop_{v}", "mine": "worker_mine_{v}", "carry": "worker_carry_{v}",
          "carry_food": "worker_carry_food_{v}", "carry_gold": "worker_carry_gold_{v}", "carry_stone": "worker_carry_stone_{v}"}
 
 
-def export(d, outdir):
+def export(d, outdir, prefix="worker"):
     """Strips for the game: one row of frames per animation and view (5 views,
     the three west views are mirrors in the client)."""
     for anim, name in NAMES.items():
@@ -65,13 +65,13 @@ def export(d, outdir):
             strip = Image.new("RGBA", (160 * len(fr), 160), (0, 0, 0, 0))
             for i, t in enumerate(fr):
                 strip.paste(t, (i * 160, 0))
-            strip.save(os.path.join(outdir, name.format(v=v) + ".png"), optimize=True)
+            strip.save(os.path.join(outdir, name.format(v=v).replace("worker", prefix, 1) + ".png"), optimize=True)
 
 
 if __name__ == "__main__":
     d, out = sys.argv[1], sys.argv[2]
     if d == "--export":
-        export(out, sys.argv[3])
+        export(out, sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else "worker")
     elif sys.argv[3] == "--game":
         game(d, out, float(sys.argv[4]))
     else:

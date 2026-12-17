@@ -66,3 +66,21 @@ clip, would be hand-posed), other units reuse the same body with other clothes/w
   handle (the script reports hand-to-handle error, 0 cm, and elbow side).
 - The old client dot that filled with the carried amount is gone. Loads are drawn on the model:
   `worker_carry_{,food_,gold_,stone_}<view>` (logs, berry basket, gold ingots, stones).
+
+## Acceptance checklist (look at one enlarged key frame per action before showing anything)
+
+1. Tool held the way the real tool is held: axe and pickaxe with two hands (right high, left low), hammer in one hand.
+2. No indicator above the unit: the load is only on the body (logs, berry basket, gold ingots, stones).
+3. Feet on the ground (`ground_gap` in `report.txt`), figure about 1.0 worker tall (kneeling and bending are lower).
+4. Team colour readable: tunic / dress in the team blue, `leaked` pixels under 40 per view.
+5. Tool and load readable at game zoom 2 (a 160 px cell is drawn at 80 px).
+6. Same scale and style for the woman (`--female`, prefix `workerf_`, chosen by entity id in the client).
+
+## Build, forage, farm, woman (update)
+
+- build = `Fixing_Kneeling` (middle part, ping-pong so the loop has no seam) with a mallet in the right hand;
+  forage = `Farm_Harvest`; farm = `Farm_PlantSeed`. All CC0, no retarget.
+- Woman: `Mannequin_F` (same skeleton, so the male clips drive it): dress = body faces in team colour down to
+  mid-calf with the hem flared outwards, kerchief and ponytail instead of the straw hat.
+  Client: sheet variant 1 of the worker (`SHEETS_ALT`, `WORK_SHEETS_ALT`), picked by `entity id % 2`.
+- Atlas: 72.9% of 2048 with both variants (test limit 85%).
