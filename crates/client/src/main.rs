@@ -685,9 +685,6 @@ impl Game {
                     })
                 })
                 .collect();
-            let dropoff = t
-                .building_kind()
-                .is_some_and(|k| !k.stats().dropoff.is_empty());
             if t.owner == Some(self.me) && t.is_complete() && !loaded.is_empty() {
                 let rest: Vec<EntityId> = units
                     .iter()
@@ -698,36 +695,20 @@ impl Game {
                     units: loaded,
                     building: id,
                 });
-                let (inside, outside) = shelter_split(&rest, &workers, dropoff);
-                if shelter && !inside.is_empty() {
+                if shelter && !rest.is_empty() {
                     self.issue_unit(Command::Garrison {
-                        units: inside,
+                        units: rest,
                         building: id,
-                    });
-                }
-                if !outside.is_empty() {
-                    self.issue_unit(Command::Move {
-                        units: outside,
-                        target: p,
                     });
                 }
                 self.mark(p, GREEN);
                 return;
             }
             if shelter {
-                let (inside, outside) = shelter_split(&units, &workers, dropoff);
-                if !inside.is_empty() {
-                    self.issue_unit(Command::Garrison {
-                        units: inside,
-                        building: id,
-                    });
-                }
-                if !outside.is_empty() {
-                    self.issue_unit(Command::Move {
-                        units: outside,
-                        target: p,
-                    });
-                }
+                self.issue_unit(Command::Garrison {
+                    units,
+                    building: id,
+                });
                 self.mark(p, GREEN);
                 return;
             }
@@ -1290,41 +1271,4 @@ fn unit_hint(kind: UnitKind) -> String {
         s.push_str(&format!(", +{extra:.0} vs {}", class.name()));
     }
     s
-}
-
-/// Splits the units right-clicked onto an own shelter building into those that
-/// go inside and those that just walk up to it.
-///
-/// Workers sent to a drop-off building (the Town Hall) are not hidden inside:
-/// a player who walks an empty worker there expects it to stay visible and
-/// selectable, not to vanish while the population count stays the same. Use the
-/// Alarm button to shelter workers on purpose. Everyone else (and workers at a
-/// tower or castle) still garrisons.
-fn shelter_split(
-    units: &[EntityId],
-    workers: &[EntityId],
-    dropoff: bool,
-) -> (Vec<EntityId>, Vec<EntityId>) {
-    units
-        .iter()
-        .copied()
-        .partition(|u| !(dropoff && workers.contains(u)))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn workers_stay_outside_a_drop_off_building_but_soldiers_shelter() {
-        let (worker, soldier) = (EntityId(1), EntityId(2));
-        let units = [worker, soldier];
-        let (inside, outside) = shelter_split(&units, &[worker], true);
-        assert_eq!(inside, vec![soldier]);
-        assert_eq!(outside, vec![worker]);
-        // A tower is not a drop-off: workers may still shelter there.
-        let (inside, outside) = shelter_split(&units, &[worker], false);
-        assert_eq!(inside, units.to_vec());
-        assert!(outside.is_empty());
-    }
 }
