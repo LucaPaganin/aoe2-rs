@@ -42,8 +42,8 @@ TEAM = V.TEAM
 SEAT_UP = 0.02  # pelvis above the horse's back (m)
 SEAT_Y = 0.0  # pelvis behind (+) / ahead (-) of the back bone (m)
 FOOT = (0.50, 0.02, -0.60)  # stirrup relative to the pelvis, right foot sign handled below
-LEAN = 7.0  # makes the shoulders sit over the pelvis (measured: 'trunk tilt' in report.txt)
-NOD = 5.0   # extra forward nod of neck and head, degrees each  # spine lean per bone, degrees
+LEAN = 9.0  # per spine bone: puts the shoulders over the pelvis (measured: 'trunk tilt' in report.txt)
+NOD = 0.0   # extra forward nod of neck and head, degrees each  # spine lean per bone, degrees
 
 
 def colour_horse(hm, coat):
@@ -177,6 +177,9 @@ def main(argv):
                 for fc in [f for f in cb.fcurves if not f.data_path.startswith("pose.bones")]:
                     cb.fcurves.remove(fc)
     arm.rotation_mode = "XYZ"
+    # THE BUG that made hats float and the lean ignored: the mannequin keeps an action assigned, which the render
+    # re-evaluates over every pose edit made here (same gotcha as the archer). The rider has no clip at all.
+    arm.animation_data.action = None
     bones, hbones = arm.data.bones, harm.data.bones
 
     global K
@@ -188,6 +191,8 @@ def main(argv):
     near = [v.co for v in body.data.vertices if v.co.z > htop - 0.1]
     hx = sum(c.x for c in near) / max(1, len(near))
     helmet = make_kettle(htop, hy, hx) if scout else make_knight_helm(htop, hy, hx)
+    head_ids = [v.index for v in body.data.vertices if v.co.z > htop - 0.12]
+    head_rest = sum((body.data.vertices[i].co for i in head_ids), Vector((0, 0, 0))) / len(head_ids)
     belt = V.make_belt(arm, body)
     lance = make_lance(1.7, 0.30, heavy=False) if scout else make_lance()
     saddle = make_saddle()
@@ -284,7 +289,7 @@ def main(argv):
 
     os.makedirs(out, exist_ok=True)
     report, margins = [], []
-    stat, tilt = [], []
+    stat, tilt, cover_err, elbow = [], [], [], []
     horse_saddle_rest = None
     # saddle height from the horse's own mesh at the rest pose: top of the back around the back bone
     harm.data.pose_position = "REST"
@@ -332,7 +337,7 @@ def main(argv):
                     pb.rotation_mode = "QUATERNION"
                     pb.rotation_quaternion = Quaternion((1, 0, 0, 0))
                     pb.location = (0, 0, 0)
-                lean = LEAN if mode == "carry" else LEAN * 0.4
+                lean = LEAN
                 for bn in ("spine_01", "spine_02", "spine_03"):
                     arm.pose.bones[bn].rotation_quaternion = Quaternion((1, 0, 0), math.radians(lean))
                 for bn in ("neck_01", "Head"):  # nod forward a little: the head looks along the horse, not at the sky
@@ -356,22 +361,25 @@ def main(argv):
                 head_pos = hb_world("Head").translation
                 bit = hb_world("Head_end").translation
                 if mode == "carry":
-                    g_l = pel + R3 @ Vector((0.10, -0.46, 0.40))
+                    g_l = pel + R3 @ Vector((0.14, -0.27, 0.36))
                     axis_l = R3 @ Vector((0.0, -0.8, -0.6))
-                    g_r = pel + R3 @ Vector((-0.30, -0.34, 0.34))
+                    g_r = pel + R3 @ Vector((-0.27, -0.25, 0.33))
                     axis_r = (R3 @ Vector((-0.20, -0.72, 0.52))).normalized()
                 else:  # thrust, frame 0 = the blow
                     t = i / (nfr - 1)  # 0 blow, then draw back and raise, then couch again, held
                     ext = [0.8, 0.5, 0.2, 0.0, 0.0, 0.15, 0.45, 0.7][min(i, 7)]
                     elev = [-0.12, 0.15, 0.55, 0.70, 0.60, 0.40, 0.15, -0.05][min(i, 7)]
-                    g_l = pel + R3 @ Vector((0.10, -0.46, 0.40))
+                    g_l = pel + R3 @ Vector((0.14, -0.27, 0.36))
                     axis_l = R3 @ Vector((0.0, -0.8, -0.6))
-                    g_r = pel + R3 @ Vector((-0.28, -0.32 - 0.28 * ext, 0.30 + 0.10 * elev))
+                    g_r = pel + R3 @ Vector((-0.27, -0.25 - 0.17 * ext, 0.30 + 0.06 * elev))
                     axis_r = (R3 @ Vector((-0.06, -math.cos(math.asin(elev)), elev))).normalized()
                 el, Gl, _ = hand_target("l", g_l, axis_l, up)
                 er, Gr, _ = hand_target("r", g_r, axis_r, up)
                 errs["hl"], errs["hr"] = el, er
                 stat.append((anim, d, i, errs))
+                for side in ("l", "r"):
+                    u, lw, hd = (pb_world(f"{n}_{side}").translation for n in ("upperarm", "lowerarm", "hand"))
+                    elbow.append((anim, math.degrees((lw - u).angle(hd - lw)) if False else 180.0 - math.degrees((u - lw).angle(hd - lw))))
                 fwd = R3 @ Vector((0, -1, 0))
                 trunk = (pb_world("upperarm_l").translation + pb_world("upperarm_r").translation) / 2 - pel
                 tilt.append((anim, math.degrees(math.atan2(trunk.dot(fwd), trunk.z))))
@@ -390,7 +398,22 @@ def main(argv):
                 helmet.matrix_world = pb_world("Head") @ rest_offset("Head", Matrix.Identity(4))
                 belt.matrix_world = pb_world("pelvis") @ rest_offset("pelvis", Matrix.Identity(4))
                 bpy.context.view_layer.update()
+                # numeric check: the head-top vertices of the (skinned) body against the same point carried
+                # by the head cover (which follows the Head bone rigidly)
+                evb = body.evaluated_get(bpy.context.evaluated_depsgraph_get())
+                got = sum((body.matrix_world @ evb.data.vertices[i].co for i in head_ids), Vector((0, 0, 0))) / len(head_ids)
+                want = helmet.matrix_world @ head_rest
+                cover_err.append((anim, (got - want).length))
+                if os.environ.get('RIDER_DEBUG'):
+                    from bpy_extras.object_utils import world_to_camera_view as w2c
+
+                    def px(v):
+                        c = w2c(sc, sc.camera, v)
+                        return (round(c.x * CELL), round((1 - c.y) * CELL))
+
+                    print("DBG got", px(got), "want", px(want), "Head bone", px(pb_world("Head").translation), "helmet origin", px(helmet.matrix_world.translation), "arm.loc", tuple(round(c, 2) for c in arm.location))
                 objs = [body, helmet, belt, lance, saddle, reins, hm]
+                helmet.hide_render = bool(os.environ.get('RIDER_HIDE_HELMET'))
                 V.set_mask(objs, 0, toon, mask)
                 sc.render.filepath = f"{out}/_raw.png"
                 bpy.ops.render.render(write_still=True)
@@ -410,6 +433,12 @@ def main(argv):
                     report.append(f"{anim}: team_px={team} band_px={band} leaked={leaked} ground_gap={gap}")
                     V.set_mask(objs, 0, toon, mask)
     for an in anims:
+        ce = [x for a, x in cover_err if a == an]
+        if ce:
+            report.append(f"{an}: head cover vs skinned head top, mean {sum(ce) / len(ce) * 100:.1f} cm, max {max(ce) * 100:.1f} cm")
+        el = [x for a, x in elbow if a == an]
+        if el:
+            report.append(f"{an}: elbow angle (180 = straight) mean {sum(el) / len(el):.0f}, max {max(el):.0f}, min {min(el):.0f} deg")
         t = [x for a, x in tilt if a == an]
         if t:
             report.append(f"{an}: trunk tilt (shoulders over pelvis, + = forward) mean {sum(t) / len(t):.1f} deg, min {min(t):.1f}, max {max(t):.1f}")
