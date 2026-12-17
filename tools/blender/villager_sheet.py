@@ -5,6 +5,7 @@
     python tools/blender/villager_sheet.py --export DIR ASSETS_DIR   [PREFIX]  (strips for the game; PREFIX workerf for the woman)
     python tools/blender/villager_sheet.py --export-footman DIR ASSETS_DIR     (soldier walk, attack, death strips)
     python tools/blender/villager_sheet.py --export-pikeman DIR ASSETS_DIR     (pikeman walk, attack, death strips)
+    python tools/blender/villager_sheet.py --export-archer DIR ASSETS_DIR      (archer walk, shot, death strips)
 """
 
 import glob
@@ -64,6 +65,9 @@ FOOTMAN_NAMES = {"walk": ("soldier_{v}", ("s", "se", "e", "ne", "n")), "attack":
 PIKEMAN_NAMES = {"walk": ("pikeman_{v}", ("s", "se", "e", "ne", "n")), "attack": ("pikeman_attack_{v}", ("s", "se", "e", "ne", "n")), "death": ("pikeman_death_{v}", ("e",))}
 
 
+ARCHER_NAMES = {"walk": ("archer_{v}", ("s", "se", "e", "ne", "n")), "shoot": ("archer_attack_{v}", ("s", "se", "e", "ne", "n")), "death": ("archer_death_{v}", ("e",))}
+
+
 def export_footman(d, outdir, names=FOOTMAN_NAMES):
     for anim, (name, views) in names.items():
         for v in views:
@@ -94,6 +98,8 @@ if __name__ == "__main__":
         export_footman(out, sys.argv[3])
     elif d == "--export-pikeman":
         export_footman(out, sys.argv[3], PIKEMAN_NAMES)
+    elif d == "--export-archer":
+        export_footman(out, sys.argv[3], ARCHER_NAMES)
     elif d == "--export":
         export(out, sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else "worker")
     elif sys.argv[3] == "--game":

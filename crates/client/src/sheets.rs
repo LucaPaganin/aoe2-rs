@@ -718,6 +718,42 @@ pub const WORK_SHEETS: &[(UnitKind, WorkKind, View, &[u8])] = &[
         include_bytes!("../../../assets/units/pikeman_death_e.png"),
     ),
     (
+        UnitKind::Archer,
+        WorkKind::Attack,
+        View::S,
+        include_bytes!("../../../assets/units/archer_attack_s.png"),
+    ),
+    (
+        UnitKind::Archer,
+        WorkKind::Attack,
+        View::SE,
+        include_bytes!("../../../assets/units/archer_attack_se.png"),
+    ),
+    (
+        UnitKind::Archer,
+        WorkKind::Attack,
+        View::E,
+        include_bytes!("../../../assets/units/archer_attack_e.png"),
+    ),
+    (
+        UnitKind::Archer,
+        WorkKind::Attack,
+        View::NE,
+        include_bytes!("../../../assets/units/archer_attack_ne.png"),
+    ),
+    (
+        UnitKind::Archer,
+        WorkKind::Attack,
+        View::N,
+        include_bytes!("../../../assets/units/archer_attack_n.png"),
+    ),
+    (
+        UnitKind::Archer,
+        WorkKind::Death,
+        View::E,
+        include_bytes!("../../../assets/units/archer_death_e.png"),
+    ),
+    (
         UnitKind::Worker,
         WorkKind::Chop,
         View::S,
