@@ -52,6 +52,7 @@ cargo run --release -p realms-client -- 1 --scene joust --zoom 3     # two lines
 2. Team colour readable at zoom 1: saddle cloth, tunic, crest, pennon (`leaked` 18 to 25 pixels, limit 40).
 3. Hooves on the foot row; all frames inside the 256 px cell (smallest margin 10 px).
 4. The same body and scale as the other 3D soldiers; horse back 1.45 m, rider head above the horse's head.
-5. The thrust lands on frame 0 and the strip is played over the attack cooldown (`WorkKind::Attack`, like the pikeman).
-6. Atlas: the units with a big cell (rider, scout, ram) live on their own third page (`art.rs::big_cell_kind`):
+5. Upright back: shoulders over the pelvis, tilt printed per animation in `report.txt` (`trunk tilt`, mean 0.4 deg walk; Luca: "devono stare dritti"). The mannequin's rest spine leans back, so `LEAN = 7` per spine bone is needed just to straighten it.
+6. The thrust lands on frame 0 and the strip is played over the attack cooldown (`WorkKind::Attack`, like the pikeman).
+7. Atlas: the units with a big cell (rider, scout, ram) live on their own third page (`art.rs::big_cell_kind`):
    units page 59.1 %, big units page 34.7 % (knight 20.4 % with the old ram, scout 14.3 %), test limit 85 % each.

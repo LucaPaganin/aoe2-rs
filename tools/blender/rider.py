@@ -42,7 +42,8 @@ TEAM = V.TEAM
 SEAT_UP = 0.02  # pelvis above the horse's back (m)
 SEAT_Y = 0.0  # pelvis behind (+) / ahead (-) of the back bone (m)
 FOOT = (0.50, 0.02, -0.60)  # stirrup relative to the pelvis, right foot sign handled below
-LEAN = -3.0  # spine lean per bone, degrees
+LEAN = 7.0  # makes the shoulders sit over the pelvis (measured: 'trunk tilt' in report.txt)
+NOD = 5.0   # extra forward nod of neck and head, degrees each  # spine lean per bone, degrees
 
 
 def colour_horse(hm, coat):
@@ -143,7 +144,7 @@ def main(argv):
     frames_only = None
     if "--frames" in argv:
         frames_only = {int(x) for x in argv[argv.index("--frames") + 1].split(",")}
-    for k, v in (("lean", "LEAN"), ("seat_up", "SEAT_UP"), ("seat_y", "SEAT_Y")):
+    for k, v in (("lean", "LEAN"), ("nod", "NOD"), ("seat_up", "SEAT_UP"), ("seat_y", "SEAT_Y")):
         if f"--{k}" in argv:
             globals()[v] = float(argv[argv.index(f"--{k}") + 1])
 
@@ -283,7 +284,7 @@ def main(argv):
 
     os.makedirs(out, exist_ok=True)
     report, margins = [], []
-    stat = []
+    stat, tilt = [], []
     horse_saddle_rest = None
     # saddle height from the horse's own mesh at the rest pose: top of the back around the back bone
     harm.data.pose_position = "REST"
@@ -334,6 +335,8 @@ def main(argv):
                 lean = LEAN if mode == "carry" else LEAN * 0.4
                 for bn in ("spine_01", "spine_02", "spine_03"):
                     arm.pose.bones[bn].rotation_quaternion = Quaternion((1, 0, 0), math.radians(lean))
+                for bn in ("neck_01", "Head"):  # nod forward a little: the head looks along the horse, not at the sky
+                    arm.pose.bones[bn].rotation_quaternion = Quaternion((1, 0, 0), math.radians(NOD))
                 arm.rotation_euler = Euler((0, 0, psi))
                 arm.location = (0, 0, 0)
                 bpy.context.view_layer.update()
@@ -369,6 +372,9 @@ def main(argv):
                 er, Gr, _ = hand_target("r", g_r, axis_r, up)
                 errs["hl"], errs["hr"] = el, er
                 stat.append((anim, d, i, errs))
+                fwd = R3 @ Vector((0, -1, 0))
+                trunk = (pb_world("upperarm_l").translation + pb_world("upperarm_r").translation) / 2 - pel
+                tilt.append((anim, math.degrees(math.atan2(trunk.dot(fwd), trunk.z))))
                 # the lance keeps its own direction; only the hand's fist may flip (it has no direction)
                 lz = axis_r.normalized()
                 ly = (up - lz * up.dot(lz)).normalized()
@@ -403,6 +409,10 @@ def main(argv):
                     ok, gap = style.ground_contact(final, anim)
                     report.append(f"{anim}: team_px={team} band_px={band} leaked={leaked} ground_gap={gap}")
                     V.set_mask(objs, 0, toon, mask)
+    for an in anims:
+        t = [x for a, x in tilt if a == an]
+        if t:
+            report.append(f"{an}: trunk tilt (shoulders over pelvis, + = forward) mean {sum(t) / len(t):.1f} deg, min {min(t):.1f}, max {max(t):.1f}")
     for an in anims:
         e = [v for a, _d, _i, ee in stat if a == an for v in [max(ee.values())]]
         if e:
