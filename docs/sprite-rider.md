@@ -1,7 +1,7 @@
 # Knight (Rider) and scout 3D, free tools only
 
 Same body as the villager, footman, pikeman and archer (`docs/sprite-villager.md`): Quaternius UAL 2 mannequin (CC0),
-colours from `footman.py` (team tunic, mail sleeves, dark trousers, boots) and the footman's helmet with the team crest,
+colours from `footman.py` (team tunic, mail sleeves, dark trousers, boots) and an own helm (the foot soldier's helmet was too small on a rider),
 now seated on a free CC0 horse (Quaternius Farm Animals, `tools/blender/manifest.toml`, source `farm`).
 Script: `tools/blender/rider.py`. Replaces `assets/units/rider_*.png`. The scout has its own sheets (`--unit scout`, below).
 
@@ -9,7 +9,8 @@ Script: `tools/blender/rider.py`. Replaces `assets/units/rider_*.png`. The scout
 |---|---|
 | Horse | the pack's mesh, chestnut coat and dark mane/tail/hooves as vertex colours, scale 0.31 (back 1.45 m) |
 | Gait | the horse's own `Run` clip, 4 frames; the rider has no clip at all (see below) |
-| Saddle cloth, pennon, tunic, helmet crest | team colour (recoloured per player) |
+| Helm | bright steel dome, brass brow band, nasal, cheek plates, neck guard, tall team-colour plume with a tail |
+| Saddle cloth, pennon, tunic, plume | team colour (recoloured per player) |
 | Saddle, reins | primitives: saddle follows the horse's `Torso` bone, the reins are redrawn every frame from the left hand to the bit |
 | Lance | 2.1 m, wood shaft, steel point, vamplate, team pennon; carried leaning forward in the right hand |
 | Attack | 8 frames, horse stands (`Idle`, frozen). Frame 0 = the thrust (the sim hits at that moment), 1 recover, 2-4 raise, 5-7 lower and couch again (held until the next blow). The group is slid back 0.7 m so the lance stays inside the cell |
@@ -19,7 +20,7 @@ Script: `tools/blender/rider.py`. Replaces `assets/units/rider_*.png`. The scout
 
 `rider.py render --unit scout` and `villager_sheet.py --export-rider DIR assets/units scout` (files `scout_*`,
 `scout_attack_*`). Same horse and same IK, but lighter: dun coat, horse scale 0.285 (0.92 of the knight's), the
-villager's clothes (team tunic, no mail), the archer's green hood instead of the helmet, a 1.7 m javelin with no
+villager's clothes (team tunic, no mail), a steel kettle hat with a wide brim (reads from every side; Luca: no bare heads), a 1.7 m javelin with no
 vamplate or pennon. Team colour is the tunic and the saddle cloth (`leaked` 10 to 12 pixels). The client no longer
 scales the scout down: it draws its own sheets.
 

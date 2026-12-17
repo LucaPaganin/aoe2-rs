@@ -21,8 +21,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import villager as V  # noqa: E402  (shared helpers: rig loading, primitives, cel material, scene)
-import footman as F  # noqa: E402  (colour_body, helmet)
-import archer as A  # noqa: E402  (hood)
+import footman as F  # noqa: E402  (colour_body)
 
 V.CELL, V.FOOT_ROW = 256, 205  # big cell: the foot row is 0.8 of the cell (sheets.rs::foot_y)
 CELL, SS, FIG_PX = V.CELL, V.SS, V.FIG_PX
@@ -72,6 +71,38 @@ def make_lance(length=2.1, grip_from_butt=0.35, heavy=True):
     zt = z1 - 0.30
     flag = ([(0.0, 0.0, zt), (0.36, 0.0, zt - 0.06), (0.30, 0.0, zt - 0.16), (0.36, 0.0, zt - 0.26), (0.0, 0.0, zt - 0.30)], [[0, 1, 2, 3, 4], [4, 3, 2, 1, 0]], TEAM, True)
     return V.mesh_from("lance", parts + ([flag] if heavy else []))
+
+
+GOLD = (0.80, 0.62, 0.22)
+STEEL_BRIGHT = (0.80, 0.82, 0.86)
+
+
+def team_parts(parts):
+    return [(v, f, c, True) for (v, f, c, _t) in parts]
+
+
+def make_knight_helm(htop, hy, hx):
+    """Closed-top steel helm that reads at game size: tall dome, brass brow band, nasal bar, big cheek plates,
+    neck guard and a tall team-colour plume with a tail (the foot soldier's helmet is too small on a rider)."""
+    z0 = htop - 0.062
+    parts = V.ellipsoid((hx, hy, z0), (0.138, 0.150, 0.130), segs=16, rings=8, col=STEEL_BRIGHT, top_only=True)
+    parts += V.cyl((hx, hy, z0 - 0.004), (0, 0, 1), 0.146, 0.045, segs=18, side=GOLD, cap=GOLD)  # brow band
+    parts += V.box((hx, hy - 0.150, z0 - 0.065), (0.024, 0.014, 0.115), STEEL_BRIGHT)  # nasal
+    for sx in (-1, 1):
+        parts += V.box((hx + sx * 0.138, hy - 0.015, z0 - 0.070), (0.018, 0.110, 0.130), STEEL_BRIGHT)  # cheek plates
+    parts += V.box((hx, hy + 0.150, z0 - 0.050), (0.200, 0.030, 0.110), STEEL_BRIGHT)  # neck guard
+    parts += team_parts(V.box((hx, hy, z0 + 0.135), (0.030, 0.210, 0.060), TEAM))  # plume ridge
+    parts += team_parts(V.box((hx, hy + 0.150, z0 + 0.040), (0.036, 0.040, 0.200), TEAM))  # plume tail
+    return V.mesh_from("helm", parts)
+
+
+def make_kettle(htop, hy, hx):
+    """Scout's kettle hat: steel dome with a wide brim, leather band. The brim shows from every side."""
+    z0 = htop - 0.072
+    parts = V.ellipsoid((hx, hy, z0), (0.128, 0.138, 0.115), segs=16, rings=8, col=STEEL_BRIGHT, top_only=True)
+    parts += V.cyl((hx, hy, z0 - 0.012), (0, 0, 1), 0.215, 0.016, segs=20, side=(0.58, 0.58, 0.60), cap=STEEL_BRIGHT)  # brim
+    parts += V.cyl((hx, hy, z0 + 0.012), (0, 0, 1), 0.133, 0.035, segs=18, side=LEATHER, cap=LEATHER)  # band
+    return V.mesh_from("kettle", parts)
 
 
 def make_saddle():
@@ -151,11 +182,11 @@ def main(argv):
     K = HORSE_SCALE[unit]
     scout = unit == "scout"
     # knight: mail, helmet with the team crest, heavy lance; scout: the villager's clothes (team tunic),
-    # a green hood and a light javelin
+    # a kettle hat and a light javelin
     htop, hy = (V.colour_body if scout else F.colour_body)(body, arm)
     near = [v.co for v in body.data.vertices if v.co.z > htop - 0.1]
     hx = sum(c.x for c in near) / max(1, len(near))
-    helmet = A.make_hood(htop, hy, hx) if scout else F.make_helmet(htop, hy, hx)
+    helmet = make_kettle(htop, hy, hx) if scout else make_knight_helm(htop, hy, hx)
     belt = V.make_belt(arm, body)
     lance = make_lance(1.7, 0.30, heavy=False) if scout else make_lance()
     saddle = make_saddle()
