@@ -108,7 +108,8 @@ web/             browser build: index.html, realms.js (JS side of platform.rs),
   desktop-only network paths; wall-clock time only via `miniquad::date`.
 - Art is generated in `art.rs`; new entity kinds need a painter there (unit
   sheets from `sheets.rs` override the painter where they exist). Keep
-  everything in one atlas (single texture) so drawing stays batched. Sprites
+  everything in two atlas pages (world sprites, unit sheets; `Sprite::page`,
+  `Art::texture`) so drawing stays batched per page. Sprites
   anchor on the entity (buildings: footprint top-left, with an overhang above).
 
 ## Commands

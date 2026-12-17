@@ -42,8 +42,10 @@ Client: `WorkKind::Attack` (blow at the moment the sim applies damage, strip pla
 
 ## Atlas
 
-84.2% of 2048 (limit 85%). The attack strip has 8 frames and the death strip 6 for that reason (10 and 8 overflowed).
-The next 3D unit (archer, rider) will not fit: a decision is needed (second atlas page for unit sheets, or 4096).
+One 2048 page was full (84.2%, attack 8 and death 6 frames were already the cut-down version). The atlas now has two
+pages, `Sprite::page` and `Art::texture(sprite)`: page 0 = world (trees, mines, buildings, scaffolds, icons, 23% used),
+page 1 = unit sheets and work strips (61% used, both 2048). Each page falls back to 4096 on its own if it ever overflows.
+The `atlas_fits_default_size` test checks both pages. The frame counts could go back up (10 and 8) if wanted.
 
 ## Acceptance checklist (checked on enlarged key frames and at zoom 1 before showing)
 
