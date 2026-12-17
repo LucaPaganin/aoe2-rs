@@ -681,11 +681,20 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
             },
         },
         Order::Build { .. } if !anim.moving => Some(WorkKind::Build),
+        Order::Attack { .. } if !anim.moving => Some(WorkKind::Attack),
         _ => None,
+    };
+    // A strike strip follows the attack cooldown (blow at 1, ready again at 0);
+    // work strips loop on the work clock.
+    let work_phase = if work_kind == Some(WorkKind::Attack) {
+        let ready = (e.cooldown / k.stats().cooldown).clamp(0.0, 1.0);
+        (1.0 - ready).min(0.999)
+    } else {
+        anim.work_phase(e.id)
     };
     let work_sheet = work_kind.and_then(|w| {
         game.art
-            .work_frame(k, variant, w, owner, anim.dir8, anim.work_phase(e.id))
+            .work_frame(k, variant, w, owner, anim.dir8, work_phase)
     });
     if let Some((s, f)) = work_sheet {
         (sprite, flip) = (s, f);
@@ -711,7 +720,7 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
         }
     }
     let (mut lean, mut lunge) = (0.0f32, 0.0f32);
-    if attacking && e.cooldown > 0.0 {
+    if attacking && e.cooldown > 0.0 && work_sheet.is_none() {
         let phase = (e.cooldown / k.stats().cooldown).clamp(0.0, 1.0);
         let strike = phase.powi(3);
         let windup = (1.0 - phase).powi(4);
@@ -761,23 +770,42 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
 fn draw_corpses(game: &Game) {
     for c in &game.fx.corpses {
         let side = if c.flip { 6 } else { 2 };
+        let alpha = if c.age > 2.2 {
+            1.0 - (c.age - 2.2) / (4.0 - 2.2)
+        } else {
+            1.0
+        }
+        .clamp(0.0, 1.0);
+        let anchor = WPos::new(c.pos.x, c.pos.y + 0.12);
+        // A death strip (the body falls and lies down) when the unit has one.
+        if let Some((sprite, flip)) = game.art.work_frame(
+            c.kind,
+            0,
+            WorkKind::Death,
+            c.owner,
+            side,
+            (c.age / 0.8).min(0.999),
+        ) {
+            draw_sprite_rot(
+                game,
+                sprite,
+                anchor,
+                Color::new(1.0, 1.0, 1.0, alpha),
+                flip,
+                0.0,
+            );
+            continue;
+        }
         let (sprite, _) = game.art.unit(c.kind, c.owner, side, c.flip, 0);
         let fall = (c.age / 0.35).clamp(0.0, 1.0);
         let eased = 1.0 - (1.0 - fall) * (1.0 - fall);
-        let fade_start = 2.2;
-        let alpha = if c.age > fade_start {
-            1.0 - (c.age - fade_start) / (4.0 - fade_start)
-        } else {
-            1.0
-        };
         let dir = if c.flip { -1.0 } else { 1.0 };
-        let anchor = WPos::new(c.pos.x, c.pos.y + 0.12);
         let shade = 1.0 - 0.3 * eased;
         draw_sprite_rot(
             game,
             sprite,
             anchor,
-            Color::new(shade, shade, shade, alpha.clamp(0.0, 1.0)),
+            Color::new(shade, shade, shade, alpha),
             c.flip,
             -dir * 1.45 * eased,
         );

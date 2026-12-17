@@ -3,6 +3,7 @@
     python tools/blender/villager_sheet.py DIR OUT.png rows...   row = anim:dir  (frames) or anim:* (directions, frame 0)
     python tools/blender/villager_sheet.py DIR OUT.png --game ZOOM  (in-game scale composite)
     python tools/blender/villager_sheet.py --export DIR ASSETS_DIR   [PREFIX]  (strips for the game; PREFIX workerf for the woman)
+    python tools/blender/villager_sheet.py --export-footman DIR ASSETS_DIR     (soldier walk, attack, death strips)
 """
 
 import glob
@@ -54,6 +55,21 @@ NAMES = {"build": "worker_build_{v}", "forage": "worker_forage_{v}", "farm": "wo
          "carry_food": "worker_carry_food_{v}", "carry_gold": "worker_carry_gold_{v}", "carry_stone": "worker_carry_stone_{v}"}
 
 
+# the footman (tools/blender/footman.py): walk replaces the old soldier sheet; the death strip has
+# only the east view (corpses are drawn from the side and mirrored)
+FOOTMAN_NAMES = {"walk": ("soldier_{v}", ("s", "se", "e", "ne", "n")), "attack": ("soldier_attack_{v}", ("s", "se", "e", "ne", "n")), "death": ("soldier_death_{v}", ("e",))}
+
+
+def export_footman(d, outdir):
+    for anim, (name, views) in FOOTMAN_NAMES.items():
+        for v in views:
+            fr = row(d, f"{anim}:{v}")
+            strip = Image.new("RGBA", (160 * len(fr), 160), (0, 0, 0, 0))
+            for i, t in enumerate(fr):
+                strip.paste(t, (i * 160, 0))
+            strip.save(os.path.join(outdir, name.format(v=v) + ".png"), optimize=True)
+
+
 def export(d, outdir, prefix="worker"):
     """Strips for the game: one row of frames per animation and view (5 views,
     the three west views are mirrors in the client)."""
@@ -70,7 +86,9 @@ def export(d, outdir, prefix="worker"):
 
 if __name__ == "__main__":
     d, out = sys.argv[1], sys.argv[2]
-    if d == "--export":
+    if d == "--export-footman":
+        export_footman(out, sys.argv[3])
+    elif d == "--export":
         export(out, sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else "worker")
     elif sys.argv[3] == "--game":
         game(d, out, float(sys.argv[4]))

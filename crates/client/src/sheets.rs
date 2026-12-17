@@ -636,11 +636,51 @@ pub enum WorkKind {
     CarryFood,
     CarryGold,
     CarryStone,
+    /// Sword blow: frame 0 is the blow landing, the strip then plays over the attack cooldown.
+    Attack,
+    /// Fall and lie still (east view only; corpses are drawn from the side).
+    Death,
 }
 
 /// Work strips (`tools/blender`, `[unit.*.actions.*]`): kind, work, view.
 /// A unit without an entry for its work keeps the procedural lean.
 pub const WORK_SHEETS: &[(UnitKind, WorkKind, View, &[u8])] = &[
+    (
+        UnitKind::Soldier,
+        WorkKind::Attack,
+        View::S,
+        include_bytes!("../../../assets/units/soldier_attack_s.png"),
+    ),
+    (
+        UnitKind::Soldier,
+        WorkKind::Attack,
+        View::SE,
+        include_bytes!("../../../assets/units/soldier_attack_se.png"),
+    ),
+    (
+        UnitKind::Soldier,
+        WorkKind::Attack,
+        View::E,
+        include_bytes!("../../../assets/units/soldier_attack_e.png"),
+    ),
+    (
+        UnitKind::Soldier,
+        WorkKind::Attack,
+        View::NE,
+        include_bytes!("../../../assets/units/soldier_attack_ne.png"),
+    ),
+    (
+        UnitKind::Soldier,
+        WorkKind::Attack,
+        View::N,
+        include_bytes!("../../../assets/units/soldier_attack_n.png"),
+    ),
+    (
+        UnitKind::Soldier,
+        WorkKind::Death,
+        View::E,
+        include_bytes!("../../../assets/units/soldier_death_e.png"),
+    ),
     (
         UnitKind::Worker,
         WorkKind::Chop,

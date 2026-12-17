@@ -102,12 +102,13 @@ def _bpy():
     return bpy
 
 
-def load_rig(female=False):
-    """UAL2 mannequin + skeleton, plus the UAL1 clips copied over (same bones)."""
+def load_rig(female=False, extra=()):
+    """UAL2 mannequin + skeleton, plus the UAL1 clips copied over (same bones).
+    `extra`: more UAL1 clip names to keep (the footman uses Sword_Attack, Death01...)."""
     bpy = _bpy()
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.fbx(filepath=glob.glob(os.path.join(CACHE, "ual1", "*", "Unreal Engine", "AL_Standard.fbx"))[0])
-    for n in ("Rig|Rig|Idle_Loop", "Rig|Rig|Walk_Formal_Loop", "Rig|Rig|Fixing_Kneeling", "Rig|Rig|PickUp_Table", "Rig|Rig|Interact"):
+    for n in ("Rig|Rig|Idle_Loop", "Rig|Rig|Walk_Formal_Loop", "Rig|Rig|Fixing_Kneeling", "Rig|Rig|PickUp_Table", "Rig|Rig|Interact", *extra):
         act = bpy.data.actions[n]
         act.use_fake_user = True
         # the FBX clips also animate the armature *object* (yaw, scale): keep bone channels only
