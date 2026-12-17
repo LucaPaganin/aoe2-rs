@@ -28,6 +28,8 @@ const SEPARATION_REACH: f32 = 0.7;
 const VISION_INTERVAL: u64 = 4;
 /// How far a gatherer looks for a new node when its current one runs out.
 const NODE_SEARCH_RADIUS: f32 = 10.0;
+/// How far from the edge of a resource a gathering worker stands, in tiles.
+const WORK_STANDOFF: f32 = 0.2;
 /// How far a worker looks for the next construction after finishing one.
 const SITE_SEARCH_RADIUS: f32 = 12.0;
 /// Workers within this distance of a town hall answer its alarm.
@@ -2075,6 +2077,25 @@ impl World {
         }
     }
 
+    /// While working on `rect`, steps the worker up to the resource until its
+    /// body is `WORK_STANDOFF` tiles from the edge, so the tool reaches the
+    /// tree or rock instead of swinging at empty air. It stays on the tile it
+    /// arrived on (that tile is walkable and was already chosen by the path).
+    fn close_in(&self, e: &mut Entity, rect: Rect, speed: f32) {
+        let nx = e.pos.x.clamp(rect.x as f32, (rect.x + rect.w) as f32);
+        let ny = e.pos.y.clamp(rect.y as f32, (rect.y + rect.h) as f32);
+        let delta = Vec2::new(nx - e.pos.x, ny - e.pos.y);
+        let gap = delta.length() - WORK_STANDOFF;
+        if gap <= 0.01 {
+            return;
+        }
+        let step = gap.min(speed * DT);
+        let to = e.pos + delta * (step / delta.length());
+        if TilePos::from_vec(to) == e.tile() {
+            e.pos = to;
+        }
+    }
+
     fn do_attack(
         &mut self,
         e: &mut Entity,
@@ -2236,6 +2257,7 @@ impl World {
         e.last_gather = Some((node, resource, node_pos));
         match self.approach(e, rect, 1, speed) {
             Approach::Arrived => {
+                self.close_in(e, rect, speed);
                 let player = &mut self.players[owner as usize];
                 let n = self.entities.get_mut(&node).unwrap();
                 let rate = resource.gather_rate() * player.mods.gather_multiplier(resource);
@@ -3796,6 +3818,38 @@ mod tests {
                 },
             ),
             Err(CommandError::NoValidUnits)
+        );
+    }
+
+    #[test]
+    fn gatherers_stand_right_next_to_the_resource() {
+        let mut w = world();
+        w.set_fog(false);
+        w.spawn_building(0, BuildingKind::TownHall, TilePos::new(5, 5), true)
+            .unwrap();
+        let tree = w.spawn_node(NodeKind::Tree, TilePos::new(20, 6)).unwrap();
+        let u = w.spawn_unit(0, UnitKind::Worker, Vec2::new(19.5, 9.5));
+        w.issue(
+            0,
+            Command::Gather {
+                units: vec![u],
+                node: tree,
+            },
+        )
+        .unwrap();
+        run(&mut w, 8.0);
+        let (pos, rect) = (w.entities[&u].pos, w.entities[&tree].rect);
+        let dx = (rect.x as f32 - pos.x)
+            .max(pos.x - (rect.x + rect.w) as f32)
+            .max(0.0);
+        let dy = (rect.y as f32 - pos.y)
+            .max(pos.y - (rect.y + rect.h) as f32)
+            .max(0.0);
+        let gap = (dx * dx + dy * dy).sqrt();
+        assert!(w.entities[&u].carrying.is_some(), "worker is gathering");
+        assert!(
+            gap < WORK_STANDOFF + 0.05,
+            "worker stands {gap} tiles from the tree"
         );
     }
 
