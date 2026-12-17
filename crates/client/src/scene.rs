@@ -105,6 +105,22 @@ pub fn duel() -> World {
     world
 }
 
+/// Two lines of riders 7 tiles apart: they gallop into each other and fight (`--scene joust`).
+pub fn joust() -> World {
+    let mut world = World::new(
+        Map::new(26, 20),
+        &["Blue", "Red"],
+        Stock::new(200, 200, 100, 200),
+    );
+    world.set_fog(false);
+    for i in 0..3 {
+        let y = 6.0 + 2.5 * i as f32;
+        world.spawn_unit(0, UnitKind::Rider, Vec2::new(6.0, y));
+        world.spawn_unit(1, UnitKind::Rider, Vec2::new(13.0, y + 0.4));
+    }
+    world
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
