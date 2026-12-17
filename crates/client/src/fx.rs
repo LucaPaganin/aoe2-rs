@@ -344,7 +344,7 @@ impl Fx {
             let feet = WPos::new(e.pos.x, e.pos.y + 0.12);
             if moving {
                 let rate = match kind {
-                    UnitKind::Rider | UnitKind::Ram => 5.0,
+                    UnitKind::Rider | UnitKind::Scout | UnitKind::Ram => 5.0,
                     _ => 1.8,
                 };
                 if gen_range(0.0, 1.0) < rate * dt {

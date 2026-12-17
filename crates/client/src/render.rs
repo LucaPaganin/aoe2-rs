@@ -727,7 +727,7 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
         match k {
             UnitKind::Archer => lean = -0.18 * strike + 0.05 * windup,
             UnitKind::Ram => lunge = 0.28 * strike - 0.06 * windup,
-            UnitKind::Rider => {
+            UnitKind::Rider | UnitKind::Scout => {
                 lean = 0.22 * strike - 0.2 * windup;
                 lunge = 0.1 * strike;
             }
@@ -763,7 +763,17 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
     let anchor = WPos::new(pos.x + lunge * dir, pos.y + 0.12 + bob);
     let flash = anim.flash / 0.18;
     let tint = Color::new(1.0, 1.0 - 0.55 * flash, 1.0 - 0.55 * flash, 1.0);
-    draw_sprite_xf(game, sprite, anchor, tint, flip, rot, (pose.sx, pose.sy));
+    // The scout borrows the rider's art for now (see `Art::art_kind`), smaller.
+    let size = if k == UnitKind::Scout { 0.85 } else { 1.0 };
+    draw_sprite_xf(
+        game,
+        sprite,
+        anchor,
+        tint,
+        flip,
+        rot,
+        (pose.sx * size, pose.sy * size),
+    );
 }
 
 /// Fallen units: topple backwards, lie still, then fade out.

@@ -567,7 +567,7 @@ fn pack_all(p: &mut Packer, up: &mut Packer) -> Packed {
         // Painted fallbacks only for kinds without any sheet view: they
         // are never drawn otherwise (see `unit`) and would fill the atlas.
         for kind in UnitKind::ALL {
-            if sheets::SHEETS.iter().any(|&(k, _, _)| k == kind) {
+            if sheets::SHEETS.iter().any(|&(k, _, _)| k == art_kind(kind)) {
                 continue;
             }
             for frame in 0..WALK_FRAMES {
@@ -708,6 +708,7 @@ impl Art {
         facing_left: bool,
         frame: u8,
     ) -> (&Sprite, bool) {
+        let kind = art_kind(kind);
         let variant = self.variant_for(kind, variant);
         let (want, flip) = View::from_dir8(dir8);
         let best = View::ALL
@@ -741,6 +742,7 @@ impl Art {
         dir8: u8,
         phase: f32,
     ) -> Option<(&Sprite, bool)> {
+        let kind = art_kind(kind);
         let variant = self.variant_for(kind, variant);
         let (want, flip) = View::from_dir8(dir8);
         let view = View::ALL
@@ -768,6 +770,7 @@ impl Art {
         dir8: u8,
         frame: u8,
     ) -> Option<(&Sprite, bool)> {
+        let kind = art_kind(kind);
         let variant = self.variant_for(kind, variant);
         let (want, flip) = View::from_dir8(dir8);
         let view = View::ALL
@@ -786,6 +789,15 @@ impl Art {
         let stages = &self.nodes[&kind];
         let v = &stages[node_stage(kind, frac, stages.len())];
         &v[id as usize % v.len()]
+    }
+}
+
+/// The unit whose art is drawn for `kind`: the scout has no sheets yet and
+/// borrows the rider's (scaled down by the renderer), so it costs no atlas space.
+pub fn art_kind(kind: UnitKind) -> UnitKind {
+    match kind {
+        UnitKind::Scout => UnitKind::Rider,
+        k => k,
     }
 }
 
@@ -1756,7 +1768,7 @@ fn paint_foot_unit(kind: UnitKind, pc: C, frame: u8) -> Canvas {
             c.blob(cx + 0.2, 0.62, 0.035, 0.035, skin, 10);
             c.rect(cx + 0.17, 0.2, cx + 0.23, 0.26, pc);
         }
-        UnitKind::Rider | UnitKind::Ram => {}
+        UnitKind::Rider | UnitKind::Scout | UnitKind::Ram => {}
         UnitKind::Archer => {
             c.blob(cx, 0.29, 0.13, 0.1, shade(pc, 0.7), 8);
             c.blob(cx + 0.02, 0.36, 0.07, 0.07, skin, 9);
