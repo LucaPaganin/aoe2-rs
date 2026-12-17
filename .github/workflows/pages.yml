@@ -5,29 +5,38 @@ name: Web demo
 #   /pr-<n>/     the head of every open pull request from this repository
 #   /previews/   a list of the above
 # Each run rebuilds and redeploys the whole site, so a closed PR's folder
-# simply stops being included. A PR link is also commented on the PR.
+# simply stops being included (at the next run). A PR link is also commented
+# on the PR.
 #
 # One-time setup: repository Settings → Pages → Source: "GitHub Actions".
 #
-# `pull_request_target` is used (not `pull_request`) because the Pages
-# environment only accepts deployments from the default branch, and because
-# it runs *this* file as it is on `main`. PR code is only compiled in the
-# `build` job, which has a read-only token; the `deploy` job never touches
-# PR code. Pull requests from forks are skipped.
+# Why `workflow_run` and not `pull_request_target`: since 2026-12-02 GitHub
+# blocks `pull_request_target` by default in public repositories (the run ends
+# in `startup_failure` with no jobs). `workflow_run` also executes *this* file
+# as it is on `main`, which the Pages environment needs (it only accepts
+# deployments from the default branch). It fires when the `CI` workflow
+# finishes on a pull request, so a preview appears a few minutes after a push
+# (even if CI failed). PR code is only compiled in the `build` job, which has a
+# read-only token; the `deploy` job never touches PR code. Pull requests from
+# forks are skipped.
 on:
   push:
     branches: [main]
-  pull_request_target:
-    types: [opened, reopened, synchronize, closed]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
   workflow_dispatch:
 
-# A pending run replaces older pending ones; a running deploy is not cut off.
-concurrency:
-  group: pages
-  cancel-in-progress: false
-
+# Concurrency is set per job (not per workflow) so that a skipped run (CI
+# finished on a push, not a PR) never replaces a pending preview run. A
+# pending job replaces older pending ones; a running one is not cut off.
 jobs:
   build:
+    # CI also runs on pushes (main is handled by the `push` trigger above).
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request'
+    concurrency:
+      group: pages-build
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -93,6 +102,9 @@ jobs:
 
   deploy:
     needs: build
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       pages: write
