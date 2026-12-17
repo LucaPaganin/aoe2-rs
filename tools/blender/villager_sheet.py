@@ -50,7 +50,8 @@ def game(d, out, zoom):
     im.convert("RGB").save(out)
 
 
-NAMES = {"walk": "worker_{v}", "chop": "worker_chop_{v}", "mine": "worker_mine_{v}", "carry": "worker_carry_{v}"}
+NAMES = {"walk": "worker_{v}", "chop": "worker_chop_{v}", "mine": "worker_mine_{v}", "carry": "worker_carry_{v}",
+         "carry_food": "worker_carry_food_{v}", "carry_gold": "worker_carry_gold_{v}", "carry_stone": "worker_carry_stone_{v}"}
 
 
 def export(d, outdir):

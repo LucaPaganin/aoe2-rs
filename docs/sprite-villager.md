@@ -58,3 +58,11 @@ used for a wood-carrying unit). Client: `WorkKind::Carry`, `Art::carry_frame`, w
 Wire into the client (new rows: carry, chop), more variety (female mannequin exists in
 the pack), pick/mine/build clips (UAL has `Farm_*`, `Fixing_Kneeling`; mining has no
 clip, would be hand-posed), other units reuse the same body with other clothes/weapons.
+
+## Two hands, loads on the model (update)
+
+- Chop and mine are authored two-handed: the clip's arm swing is one-handed, so the tool follows
+  key poses (`SWING` in `villager.py`) in the chest's frame and both arms are solved by IK onto the
+  handle (the script reports hand-to-handle error, 0 cm, and elbow side).
+- The old client dot that filled with the carried amount is gone. Loads are drawn on the model:
+  `worker_carry_{,food_,gold_,stone_}<view>` (logs, berry basket, gold ingots, stones).

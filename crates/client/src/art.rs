@@ -681,17 +681,18 @@ impl Art {
         Some((&self.work_units[&(kind, work, player, view, frame)], flip))
     }
 
-    /// Frame of the carry strip (logs in the arms) in step with the walk
-    /// cycle, or `None` when the unit has no such strip.
+    /// Frame of a carry strip (`work` is one of the `Carry*` kinds; the load is
+    /// in the arms) in step with the walk cycle, or `None` when the unit has
+    /// no such strip.
     pub fn carry_frame(
         &self,
         kind: UnitKind,
+        work: WorkKind,
         player: u8,
         dir8: u8,
         frame: u8,
     ) -> Option<(&Sprite, bool)> {
         let (want, flip) = View::from_dir8(dir8);
-        let work = WorkKind::Carry;
         let view = View::ALL
             .into_iter()
             .filter(|v| self.work_frames.contains_key(&(kind, work, *v)))

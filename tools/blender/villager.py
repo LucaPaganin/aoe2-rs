@@ -44,6 +44,9 @@ ANIMS = {
     "carry": ("Walk_Carry_Loop", 4, True),
     "chop": ("TreeChopping_Loop", 8, False),
     "mine": ("TreeChopping_Loop", 8, False),  # same overhead swing, pickaxe in hand
+    "carry_food": ("Walk_Carry_Loop", 4, True),
+    "carry_gold": ("Walk_Carry_Loop", 4, True),
+    "carry_stone": ("Walk_Carry_Loop", 4, True),
 }
 
 # Palette (sRGB). Tunic is the team part (the game recolours the blue band).
@@ -62,7 +65,9 @@ CUT = (0.82, 0.64, 0.40)
 
 # Axe grip, tuned by eye on the chop clip (sign flips head side, roll turns the blade).
 POSTURE = {"deg": -12.0}  # extra backward bend of the spine for idle/walk (the clips are hunched)
-AXE = {"sign": 1.0, "roll": 0.0, "grip_along": 0.10, "scale": 1.35}
+# Two-handed grip. Handle runs from z=-0.10 (butt) to 0.64 (head at 0.58) in tool units; the right
+# hand (the clip's own) holds high under the head, the left hand is brought to the butt end by IK.
+AXE = {"sign": 1.0, "roll": 0.0, "grip_along": 0.40, "scale": 1.2, "left_z": 0.08, "pole_r": -105.0, "pole_l": -105.0}
 HAT_FOLLOW = 0.3  # how much of the head tilt the hat follows (1 = glued to the skull)
 
 
@@ -267,8 +272,8 @@ def make_axe():
     """Hatchet in local coords: handle along +Z from -0.10 to 0.62, blade toward +X."""
     handle = cyl((0, 0, 0.27), (0, 0, 1), 0.024, 0.74, segs=8, side=WOOD, cap=WOOD)
     zc = 0.58
-    prof = [(-0.055, zc - 0.110), (-0.055, zc + 0.110), (0.040, zc + 0.105), (0.190, zc + 0.185), (0.200, zc - 0.185), (0.040, zc - 0.105)]
-    ty = [0.028, 0.028, 0.024, 0.005, 0.005, 0.024]
+    prof = [(-0.050, zc - 0.090), (-0.050, zc + 0.090), (0.035, zc + 0.085), (0.150, zc + 0.140), (0.158, zc - 0.140), (0.035, zc - 0.085)]
+    ty = [0.024, 0.024, 0.021, 0.005, 0.005, 0.021]
     v = [(x, ty[i], z) for i, (x, z) in enumerate(prof)] + [(x, -ty[i], z) for i, (x, z) in enumerate(prof)]
     n = len(prof)
     faces = [list(range(n)), list(range(2 * n - 1, n - 1, -1))]
@@ -292,6 +297,38 @@ def make_bundle():
     for k in range(2):
         parts += cyl(((k - 0.5) * 2 * r * 0.98, cy, r * 1.05), (0, 1, 0), r, L, segs=8, side=tones[3 + k])
     return mesh_from("bundle", parts)
+
+
+def box(c, size, col):
+    x, y, z = (size[0] / 2, size[1] / 2, size[2] / 2)
+    v = [(c[0] + sx * x, c[1] + sy * y, c[2] + sz * z) for sz in (-1, 1) for sy in (-1, 1) for sx in (-1, 1)]
+    f = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
+    return [(v, f, col, False)]
+
+
+def make_loads():
+    """Other things a villager carries in front of the chest (same frame as the log bundle)."""
+    GOLD, GOLD2 = (0.96, 0.78, 0.22), (0.80, 0.62, 0.14)
+    ROCK, ROCK2 = (0.58, 0.60, 0.64), (0.44, 0.46, 0.50)
+    WICKER, WICKER2 = (0.80, 0.60, 0.32), (0.62, 0.45, 0.22)
+    # food: wicker basket full of red berries
+    basket = cyl((0, -0.07, -0.02), (0, 0, 1), 0.17, 0.18, segs=12, side=WICKER, cap=WICKER2, r2=0.21)
+    basket += cyl((0, -0.07, 0.10), (0, 0, 1), 0.20, 0.07, segs=12, side=(0.78, 0.14, 0.20), cap=(0.86, 0.22, 0.28))
+    basket += ellipsoid((0, -0.07, 0.11), (0.18, 0.18, 0.10), col=(0.84, 0.18, 0.24), top_only=True)
+    # gold: three stacked ingots on a tray
+    gold = box((0, -0.07, -0.05), (0.34, 0.24, 0.06), WICKER2)
+    gold += box((-0.07, -0.07, 0.01), (0.22, 0.12, 0.07), GOLD)
+    gold += box((0.07, -0.07, 0.01), (0.22, 0.12, 0.07), GOLD2)
+    gold += box((0.0, -0.07, 0.08), (0.22, 0.12, 0.07), GOLD)
+    # stone: two rough grey blocks
+    stone = box((-0.07, -0.07, -0.04), (0.24, 0.26, 0.20), ROCK)
+    stone += box((0.09, -0.06, 0.02), (0.20, 0.22, 0.18), ROCK2)
+    stone += box((0.0, -0.08, 0.14), (0.16, 0.16, 0.10), ROCK)
+    return {
+        "carry_food": mesh_from("load_food", basket),
+        "carry_gold": mesh_from("load_gold", gold),
+        "carry_stone": mesh_from("load_stone", stone),
+    }
 
 
 def make_pick():
@@ -418,6 +455,9 @@ def main(argv):
         samples = int(argv[argv.index("--samples") + 1])
     if "--posture" in argv:
         POSTURE["deg"] = float(argv[argv.index("--posture") + 1])
+    for sd in ("r", "l"):
+        if f"--pole-{sd}" in argv:
+            AXE["pole_" + sd] = float(argv[argv.index(f"--pole-{sd}") + 1])
     for k in ("sign", "roll"):
         if f"--axe-{k}" in argv:
             AXE[k] = float(argv[argv.index(f"--axe-{k}") + 1])
@@ -436,7 +476,8 @@ def main(argv):
     hat, belt, axe, bundle = make_hat(htop, hy, hx), make_belt(arm, body), make_axe(), make_bundle()
     hat_pivot = Vector((hx, hy, htop - 0.05))
     pick = make_pick()
-    objs = [body, hat, belt, axe, bundle, pick]
+    loads = make_loads()
+    objs = [body, hat, belt, axe, bundle, pick, *loads.values()]
     toon, mask = make_materials(objs)
     sc = setup_scene(samples)
     bones = arm.data.bones
@@ -447,23 +488,55 @@ def main(argv):
 
     head_off = rest_offset("Head", Matrix.Identity(4))
     belt_off = rest_offset("pelvis", Matrix.Identity(4))
-    b = lambda n: bones[n]
-    knuckle = (b("pinky_01_r").head_local - b("index_01_r").head_local).normalized() * AXE["sign"]
-    grip = b("hand_r").head_local.lerp(b("middle_01_r").head_local, 0.5)
-    zax = knuckle
-    xax = (Vector((0, 0, 1)) - zax * zax.z).normalized() if abs(zax.z) < 0.95 else Vector((1, 0, 0))
-    r = Matrix.Rotation(math.radians(AXE["roll"]), 3, zax)
-    xax = r @ xax
-    yax = zax.cross(xax)
-    rot = Matrix((xax, yax, zax)).transposed().to_4x4()
-    axe_rest = Matrix.Translation(grip) @ rot @ Matrix.Scale(AXE["scale"], 4) @ Matrix.Translation((0, 0, -AXE["grip_along"]))
-    axe_off = rest_offset("hand_r", axe_rest)
+    # Two-handed tool. The mocap clip is one-handed (the left arm swings free), so the
+    # swing is authored here: the tool follows key poses (hands position `g`, handle direction `d`)
+    # in the chest's frame, and both arms are solved by IK onto the handle.
+    # Key poses are in rest-pose world coordinates (x right of the body = -x, front = -y), u = clip phase.
+    SWING = [
+        (0.00, (-0.10, 0.05, 1.72), (0.0, 0.50, 0.87)),   # raised behind the head
+        (0.27, (-0.05, -0.40, 1.22), (0.0, -0.78, -0.62)),  # impact, head forward and low
+        (0.40, (-0.05, -0.38, 1.16), (0.0, -0.80, -0.60)),  # held in the cut
+        (0.68, (-0.08, -0.28, 1.45), (0.0, -0.55, 0.83)),   # lifted back up
+        (1.00, (-0.10, 0.05, 1.72), (0.0, 0.50, 0.87)),
+    ]
+
+    def swing_pose(u):
+        for (u0, g0, d0), (u1, g1, d1) in zip(SWING, SWING[1:]):
+            if u0 <= u <= u1:
+                t = (u - u0) / (u1 - u0)
+                t = t * t if u0 == 0.0 else t * t * (3 - 2 * t)  # fast fall, eased rest
+                g = Vector(g0).lerp(Vector(g1), t)
+                d = Vector(d0).normalized().slerp(Vector(d1).normalized(), t)
+                return g, d
+        return Vector(SWING[0][1]), Vector(SWING[0][2]).normalized()
+
+    def tool_rest(g, d):
+        """Tool matrix in rest-world coordinates: z = handle, x = direction the edge travels."""
+        z = d.normalized()
+        x = Vector((0, -z.z, z.y)).normalized()  # swing plane is YZ: tangent of the forward-over arc
+        y = z.cross(x)
+        basis = Matrix((x, y, z)).transposed().to_4x4()
+        return Matrix.Translation(g) @ basis @ Matrix.Scale(AXE["scale"], 4) @ Matrix.Translation((0, 0, -AXE["grip_along"]))
+
+    # Both hands by IK; targets and elbow poles are empties.
+    mk = lambda n, par=None: (lambda o: (bpy.context.collection.objects.link(o), setattr(o, "parent", par), o)[2])(bpy.data.objects.new(n, None))
+    iks = {}
+    for side, hand, up, sx in (("r", "hand_r", "upperarm_r", -1.0), ("l", "hand_l", "upperarm_l", 1.0)):
+        tgt, pole = mk(f"ik_t_{side}"), mk(f"ik_p_{side}", arm)
+        pole.location = bones[up].head_local + Vector((0.25 * sx, 0.10, -0.60))
+        c = arm.pose.bones[hand].constraints.new("IK")
+        c.target, c.pole_target = tgt, pole
+        c.pole_angle = math.radians(AXE["pole_" + side])
+        c.chain_count = 3
+        c.use_tail = True
+        c.use_stretch = False
+        iks[side] = (c, tgt)
 
     def pb_world(name):
         return arm.matrix_world @ arm.pose.bones[name].matrix
 
-    def place(anim):
-        for o in (hat, belt, axe, bundle, pick):
+    def place(anim, u=0.0):
+        for o in (hat, belt, axe, bundle, pick, *loads.values()):
             o.hide_render = True
         hat.hide_render = belt.hide_render = False
         full = pb_world("Head") @ head_off
@@ -473,19 +546,38 @@ def main(argv):
         if anim in ("chop", "mine"):
             tool = axe if anim == "chop" else pick
             tool.hide_render = False
-            tool.matrix_world = pb_world("hand_r") @ axe_off
-        if anim == "carry":
-            bundle.hide_render = False
+            g, d = swing_pose(u)
+            sp = pb_world("spine_03") @ rest_offset("spine_03", tool_rest(g, d))
+            tool.matrix_world = sp
+            iks["r"][1].matrix_world = Matrix.Translation(sp @ Vector((0, 0, AXE["grip_along"])))
+            iks["l"][1].matrix_world = Matrix.Translation(sp @ Vector((0, 0, AXE["left_z"])))
+            for c, _ in iks.values():
+                c.influence = 1.0
+            bpy.context.view_layer.update()
+            ev = arm.evaluated_get(bpy.context.evaluated_depsgraph_get())
+            for side, hand in (("r", "hand_r"), ("l", "hand_l")):
+                tip = ev.matrix_world @ ev.pose.bones[hand].tail
+                ik_err.append((tip - iks[side][1].matrix_world.translation).length)
+                elb = ev.matrix_world @ ev.pose.bones["lowerarm_" + side].head
+                sho = ev.matrix_world @ ev.pose.bones["upperarm_" + side].head
+                elbow_drop.append(((sho.z + tip.z) / 2 - elb.z))
+        else:
+            for c, _ in iks.values():
+                c.influence = 0.0
+        if anim.startswith("carry"):
+            load = bundle if anim == "carry" else loads[anim]
+            load.hide_render = False
             R, L = arm.pose.bones["hand_r"].head, arm.pose.bones["hand_l"].head
             xv = Vector((L.x - R.x, L.y - R.y, 0)).normalized()
             zv = Vector((0, 0, 1))
             yv = zv.cross(xv)
             m = Matrix((xv, yv, zv)).transposed().to_4x4()
             m.translation = (R + L) / 2 + Vector((0, 0, -0.01))
-            bundle.matrix_world = arm.matrix_world @ m
+            load.matrix_world = arm.matrix_world @ m
 
     os.makedirs(out, exist_ok=True)
     report = []
+    ik_err, elbow_drop = [], []
     for anim in anims:
         aname, nfr, aligned = ANIMS[anim]
         act = bpy.data.actions[aname]
@@ -522,7 +614,7 @@ def main(argv):
                         pbn.rotation_mode = "QUATERNION"
                         pbn.rotation_quaternion = pbn.rotation_quaternion @ Quaternion((1, 0, 0), math.radians(POSTURE["deg"] / 3))
                     bpy.context.view_layer.update()
-                place(anim)
+                place(anim, i / nfr)
                 bpy.context.view_layer.update()
                 set_mask(objs, 0, toon, mask)
                 sc.render.filepath = f"{out}/_raw.png"
@@ -539,6 +631,8 @@ def main(argv):
                     ok, gap = style.ground_contact(final, anim)
                     report.append(f"{anim}: team_px={team} band_px={band} leaked={leaked} ground_gap={gap} height_workers={style.height_in_workers(final, FIG_PX):.2f}")
                     set_mask(objs, 0, toon, mask)
+    if ik_err:
+        report.append(f"hands to handle: mean {sum(ik_err) / len(ik_err) * 100:.1f} cm, max {max(ik_err) * 100:.1f} cm; elbow below shoulder-hand line: mean {sum(elbow_drop) / len(elbow_drop) * 100:.1f} cm")
     for fn in ("_raw.png", "_mask.png"):
         p = f"{out}/{fn}"
         if os.path.exists(p):

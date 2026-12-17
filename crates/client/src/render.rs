@@ -4,7 +4,7 @@ use macroquad::prelude::*;
 use realms_sim::data::{BuildingKind, NodeKind, ResourceKind, FARM_FOOD};
 use realms_sim::map::Terrain;
 use realms_sim::math::{TilePos, Vec2 as WPos};
-use realms_sim::world::{Entity, EntityKind, Order, World, CARRY_CAPACITY, DT};
+use realms_sim::world::{Entity, EntityKind, Order, World, DT};
 use realms_sim::UnitKind;
 
 use crate::anim::{self, idle_pose, walk_pose};
@@ -670,13 +670,24 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
     if let Some((s, f)) = work_sheet {
         (sprite, flip) = (s, f);
     }
-    // Logs in the arms (drawn in the sprite): a wood-carrying unit that is not
-    // working swaps its walk frame for the carry strip.
-    let carrying_logs =
-        work_sheet.is_none() && matches!(e.carrying, Some((ResourceKind::Wood, a)) if a > 0.5);
-    if carrying_logs {
-        if let Some((s, f)) = game.art.carry_frame(k, owner, anim.dir8, anim.frame()) {
-            (sprite, flip) = (s, f);
+    // A unit carrying a load shows it in its arms (drawn in the sprite): the
+    // walk frame is swapped for the carry strip of that resource.
+    if work_sheet.is_none() {
+        if let Some((res, amount)) = e.carrying {
+            let load = match res {
+                ResourceKind::Wood => WorkKind::Carry,
+                ResourceKind::Food => WorkKind::CarryFood,
+                ResourceKind::Gold => WorkKind::CarryGold,
+                ResourceKind::Stone => WorkKind::CarryStone,
+            };
+            if amount > 0.5 {
+                if let Some((s, f)) = game
+                    .art
+                    .carry_frame(k, load, owner, anim.dir8, anim.frame())
+                {
+                    (sprite, flip) = (s, f);
+                }
+            }
         }
     }
     let (mut lean, mut lunge) = (0.0f32, 0.0f32);
@@ -724,19 +735,6 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
     let flash = anim.flash / 0.18;
     let tint = Color::new(1.0, 1.0 - 0.55 * flash, 1.0 - 0.55 * flash, 1.0);
     draw_sprite_xf(game, sprite, anchor, tint, flip, rot, (pose.sx, pose.sy));
-
-    if let Some((res, amount)) = e.carrying {
-        let logs_drawn = carrying_logs && game.art.carry_frame(k, owner, 0, 0).is_some();
-        if amount > 0.5 && !logs_drawn {
-            let t = game.cam.tile_px();
-            let p = game
-                .cam
-                .to_screen(WPos::new(pos.x - 0.16 * dir, pos.y - 0.12 + bob));
-            let s = t * (0.07 + 0.08 * amount / CARRY_CAPACITY);
-            draw_circle(p.x, p.y, s + 1.0, Color::new(0.0, 0.0, 0.0, 0.5));
-            draw_circle(p.x, p.y, s, resource_color(res));
-        }
-    }
 }
 
 /// Fallen units: topple backwards, lie still, then fade out.

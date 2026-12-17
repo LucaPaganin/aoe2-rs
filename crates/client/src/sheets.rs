@@ -329,8 +329,11 @@ pub enum WorkKind {
     Forage,
     Farm,
     Build,
-    /// Walking with a bundle of logs (4 frames like the walk sheet, same phase).
+    /// Walking with a load in the arms (4 frames like the walk sheet, same phase).
     Carry,
+    CarryFood,
+    CarryGold,
+    CarryStone,
 }
 
 /// Work strips (`tools/blender`, `[unit.*.actions.*]`): kind, work, view.
@@ -515,6 +518,96 @@ pub const WORK_SHEETS: &[(UnitKind, WorkKind, View, &[u8])] = &[
         WorkKind::Carry,
         View::N,
         include_bytes!("../../../assets/units/worker_carry_n.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::CarryFood,
+        View::S,
+        include_bytes!("../../../assets/units/worker_carry_food_s.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::CarryFood,
+        View::SE,
+        include_bytes!("../../../assets/units/worker_carry_food_se.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::CarryFood,
+        View::E,
+        include_bytes!("../../../assets/units/worker_carry_food_e.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::CarryFood,
+        View::NE,
+        include_bytes!("../../../assets/units/worker_carry_food_ne.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::CarryFood,
+        View::N,
+        include_bytes!("../../../assets/units/worker_carry_food_n.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::CarryGold,
+        View::S,
+        include_bytes!("../../../assets/units/worker_carry_gold_s.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::CarryGold,
+        View::SE,
+        include_bytes!("../../../assets/units/worker_carry_gold_se.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::CarryGold,
+        View::E,
+        include_bytes!("../../../assets/units/worker_carry_gold_e.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::CarryGold,
+        View::NE,
+        include_bytes!("../../../assets/units/worker_carry_gold_ne.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::CarryGold,
+        View::N,
+        include_bytes!("../../../assets/units/worker_carry_gold_n.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::CarryStone,
+        View::S,
+        include_bytes!("../../../assets/units/worker_carry_stone_s.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::CarryStone,
+        View::SE,
+        include_bytes!("../../../assets/units/worker_carry_stone_se.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::CarryStone,
+        View::E,
+        include_bytes!("../../../assets/units/worker_carry_stone_e.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::CarryStone,
+        View::NE,
+        include_bytes!("../../../assets/units/worker_carry_stone_ne.png"),
+    ),
+    (
+        UnitKind::Worker,
+        WorkKind::CarryStone,
+        View::N,
+        include_bytes!("../../../assets/units/worker_carry_stone_n.png"),
     ),
 ];
 
