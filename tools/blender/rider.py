@@ -22,12 +22,14 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import villager as V  # noqa: E402  (shared helpers: rig loading, primitives, cel material, scene)
 import footman as F  # noqa: E402  (colour_body, helmet)
+import archer as A  # noqa: E402  (hood)
 
 V.CELL, V.FOOT_ROW = 256, 205  # big cell: the foot row is 0.8 of the cell (sheets.rs::foot_y)
 CELL, SS, FIG_PX = V.CELL, V.SS, V.FIG_PX
 DIRS = V.DIRS
 
-K = 0.31  # horse scale: the mannequin is 1.8 m, the horse's back is then 1.3 m high
+K = 0.31  # horse scale: the mannequin is 1.8 m, the horse's back is then 1.45 m high
+HORSE_SCALE = {"knight": 0.31, "scout": 0.285}  # the scout's horse is a little lighter
 # animation -> (horse clip, frames, loop?, options)
 ANIMS = {
     "walk": ("Armature.001|Armature|Run", 4, True, {"mode": "carry"}),
@@ -58,16 +60,18 @@ def colour_horse(hm, coat):
         p.use_smooth = False
 
 
-def make_lance(length=2.1, grip_from_butt=0.35):
-    """Local frame: axis +Z, origin at the grip. Wooden shaft, steel head, vamplate, team pennon."""
+def make_lance(length=2.1, grip_from_butt=0.35, heavy=True):
+    """Local frame: axis +Z, origin at the grip. Wooden shaft, steel head, vamplate, team pennon.
+    `heavy=False` is the scout's javelin: no vamplate, no pennon."""
     z0, z1 = -grip_from_butt, length - grip_from_butt
     parts = V.cyl((0, 0, (z0 + z1 - 0.22) / 2), (0, 0, 1), 0.026, z1 - z0 - 0.22, segs=8, side=WOOD, cap=WOOD, r2=0.020)
     parts += V.cyl((0, 0, z1 - 0.11), (0, 0, 1), 0.021, 0.22, segs=8, side=STEEL, cap=EDGE, r2=0.002)  # point
-    parts += V.cyl((0, 0, 0.28), (0, 0, 1), 0.085, 0.10, segs=14, side=STEEL, cap=STEEL, r2=0.03)  # vamplate
+    if heavy:
+        parts += V.cyl((0, 0, 0.28), (0, 0, 1), 0.085, 0.10, segs=14, side=STEEL, cap=STEEL, r2=0.03)  # vamplate
     parts += V.cyl((0, 0, z0 + 0.03), (0, 0, 1), 0.034, 0.06, segs=8, side=LEATHER, cap=LEATHER)  # butt cap
     zt = z1 - 0.30
     flag = ([(0.0, 0.0, zt), (0.36, 0.0, zt - 0.06), (0.30, 0.0, zt - 0.16), (0.36, 0.0, zt - 0.26), (0.0, 0.0, zt - 0.30)], [[0, 1, 2, 3, 4], [4, 3, 2, 1, 0]], TEAM, True)
-    return V.mesh_from("lance", parts + [flag])
+    return V.mesh_from("lance", parts + ([flag] if heavy else []))
 
 
 def make_saddle():
@@ -143,12 +147,17 @@ def main(argv):
     arm.rotation_mode = "XYZ"
     bones, hbones = arm.data.bones, harm.data.bones
 
-    htop, hy = F.colour_body(body, arm)
+    global K
+    K = HORSE_SCALE[unit]
+    scout = unit == "scout"
+    # knight: mail, helmet with the team crest, heavy lance; scout: the villager's clothes (team tunic),
+    # a green hood and a light javelin
+    htop, hy = (V.colour_body if scout else F.colour_body)(body, arm)
     near = [v.co for v in body.data.vertices if v.co.z > htop - 0.1]
     hx = sum(c.x for c in near) / max(1, len(near))
-    helmet = F.make_helmet(htop, hy, hx)
+    helmet = A.make_hood(htop, hy, hx) if scout else F.make_helmet(htop, hy, hx)
     belt = V.make_belt(arm, body)
-    lance = make_lance()
+    lance = make_lance(1.7, 0.30, heavy=False) if scout else make_lance()
     saddle = make_saddle()
     reins = V.mesh_from("reins", rein((0, 0, 0), (0, 0.1, 0)))
     static = [body, helmet, belt, lance, saddle, reins, hm]

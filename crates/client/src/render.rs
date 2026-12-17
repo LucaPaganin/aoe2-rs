@@ -763,8 +763,7 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
     let anchor = WPos::new(pos.x + lunge * dir, pos.y + 0.12 + bob);
     let flash = anim.flash / 0.18;
     let tint = Color::new(1.0, 1.0 - 0.55 * flash, 1.0 - 0.55 * flash, 1.0);
-    // The scout borrows the rider's art for now (see `Art::art_kind`), smaller.
-    let size = if k == UnitKind::Scout { 0.85 } else { 1.0 };
+    let size = 1.0;
     draw_sprite_xf(
         game,
         sprite,

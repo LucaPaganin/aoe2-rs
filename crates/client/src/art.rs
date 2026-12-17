@@ -254,7 +254,8 @@ impl Canvas {
 /// sprite (from its top-left) that sits on the entity's anchor.
 #[derive(Clone, Copy, Debug)]
 pub struct Sprite {
-    /// Which atlas page holds it: 0 = world (nodes, buildings, icons), 1 = units.
+    /// Which atlas page holds it: 0 = world (nodes, buildings, icons), 1 = unit
+    /// sheets, 2 = the big-cell units (riders, siege; see `big_cell_kind`).
     pub page: u8,
     pub src: Rect,
     pub w: f32,
@@ -279,9 +280,9 @@ struct Packer {
 
 /// Atlas sizes tried in order, per page. The web build must never crash on a
 /// full atlas: 4096² is 64 MB of GPU memory, so it is only the fallback.
-/// There are two pages (world sprites, unit sheets): the 3D unit strips (walk,
-/// work, attack, death, two players) outgrew one 2048² page, and a second
-/// 2048² page (16 MB) is cheaper than one 4096² (64 MB).
+/// There are three pages (world sprites, unit sheets, big-cell unit sheets): the
+/// 3D unit strips (walk, work, attack, death, two players) outgrew one 2048²
+/// page, and one more 2048² page (16 MB) is cheaper than a 4096² (64 MB).
 const ATLAS_SIZES: [usize; 2] = [2048, 4096];
 
 impl Packer {
@@ -452,6 +453,8 @@ pub struct Art {
     pub atlas: Texture2D,
     /// Atlas page 1: unit sheets and work strips.
     pub unit_atlas: Texture2D,
+    /// Atlas page 2: the units with a big cell (riders, siege), 256 px or more.
+    pub big_atlas: Texture2D,
     pub terrain: Texture2D,
     /// World objects: per kind, stages (full first, most depleted last), each
     /// a list of variants picked by entity id.
@@ -487,7 +490,16 @@ struct Packed {
 }
 
 /// Paints and packs every sprite into `p` (CPU only, no GPU or world needed).
-fn pack_all(p: &mut Packer, up: &mut Packer) -> Packed {
+/// Units whose sheets use a big cell (riders and siege) live on their own
+/// atlas page, so the foot units' page keeps room for new work strips.
+fn big_cell_kind(kind: UnitKind) -> bool {
+    matches!(
+        art_kind(kind),
+        UnitKind::Rider | UnitKind::Scout | UnitKind::Ram
+    )
+}
+
+fn pack_all(p: &mut Packer, up: &mut Packer, big: &mut Packer) -> Packed {
     let mut nodes = HashMap::new();
     nodes.insert(
         NodeKind::Tree,
@@ -548,7 +560,7 @@ fn pack_all(p: &mut Packer, up: &mut Packer) -> Packed {
         }
         for (variant, list) in [(0u8, sheets::SHEETS), (1u8, sheets::SHEETS_ALT)] {
             for &(kind, view, png) in list {
-                let strip = pack_strip(up, png, player);
+                let strip = pack_strip(if big_cell_kind(kind) { big } else { up }, png, player);
                 sheet_frames.insert((kind, variant, view), strip.len() as u8);
                 for (frame, sprite) in strip.into_iter().enumerate() {
                     sheet_units.insert((kind, variant, player, view, frame as u8), sprite);
@@ -557,7 +569,7 @@ fn pack_all(p: &mut Packer, up: &mut Packer) -> Packed {
         }
         for (variant, list) in [(0u8, sheets::WORK_SHEETS), (1u8, sheets::WORK_SHEETS_ALT)] {
             for &(kind, work, view, png) in list {
-                let strip = pack_strip(up, png, player);
+                let strip = pack_strip(if big_cell_kind(kind) { big } else { up }, png, player);
                 work_frames.insert((kind, variant, work, view), strip.len() as u8);
                 for (frame, sprite) in strip.into_iter().enumerate() {
                     work_units.insert((kind, variant, work, player, view, frame as u8), sprite);
@@ -612,17 +624,22 @@ fn pack_strip(p: &mut Packer, png: &[u8], player: u8) -> Vec<Sprite> {
         .collect()
 }
 
-/// Packs both pages, each into the smallest size of `ATLAS_SIZES` that fits it.
-fn pack_fitting() -> (Packer, Packer, Packed) {
-    let (mut i0, mut i1) = (0, 0);
+/// Packs the three pages, each into the smallest size of `ATLAS_SIZES` that fits it.
+fn pack_fitting() -> (Packer, Packer, Packer, Packed) {
+    let (mut i0, mut i1, mut i2) = (0, 0, 0);
     loop {
         let mut world = Packer::new(ATLAS_SIZES[i0], 0);
         let mut units = Packer::new(ATLAS_SIZES[i1], 1);
-        let packed = pack_all(&mut world, &mut units);
-        if !world.overflow && !units.overflow {
-            return (world, units, packed);
+        let mut big = Packer::new(ATLAS_SIZES[i2], 2);
+        let packed = pack_all(&mut world, &mut units, &mut big);
+        if !world.overflow && !units.overflow && !big.overflow {
+            return (world, units, big, packed);
         }
-        for (name, pk, i) in [("world", &world, &mut i0), ("unit", &units, &mut i1)] {
+        for (name, pk, i) in [
+            ("world", &world, &mut i0),
+            ("unit", &units, &mut i1),
+            ("big unit", &big, &mut i2),
+        ] {
             if pk.overflow {
                 eprintln!(
                     "sprite atlas page {name} {0}x{0} is full, trying a bigger one",
@@ -641,7 +658,7 @@ fn pack_fitting() -> (Packer, Packer, Packed) {
 
 impl Art {
     pub fn new(world: &World) -> Self {
-        let (world_page, unit_page, packed) = pack_fitting();
+        let (world_page, unit_page, big_page, packed) = pack_fitting();
         let page = |p: &Packer| {
             let t = Texture2D::from_rgba8(p.size as u16, p.size as u16, &p.data);
             t.set_filter(FilterMode::Linear);
@@ -650,6 +667,7 @@ impl Art {
         Self {
             atlas: page(&world_page),
             unit_atlas: page(&unit_page),
+            big_atlas: page(&big_page),
             terrain: bake_terrain(world),
             nodes: packed.nodes,
             buildings: packed.buildings,
@@ -665,10 +683,10 @@ impl Art {
 
     /// The atlas page texture a sprite lives on.
     pub fn texture(&self, sprite: &Sprite) -> &Texture2D {
-        if sprite.page == 0 {
-            &self.atlas
-        } else {
-            &self.unit_atlas
+        match sprite.page {
+            0 => &self.atlas,
+            1 => &self.unit_atlas,
+            _ => &self.big_atlas,
         }
     }
 
@@ -792,13 +810,10 @@ impl Art {
     }
 }
 
-/// The unit whose art is drawn for `kind`: the scout has no sheets yet and
-/// borrows the rider's (scaled down by the renderer), so it costs no atlas space.
+/// The unit whose art is drawn for `kind`: every kind has its own sheets now, so
+/// this is the identity (it stays so a future kind can borrow another's art).
 pub fn art_kind(kind: UnitKind) -> UnitKind {
-    match kind {
-        UnitKind::Scout => UnitKind::Rider,
-        k => k,
-    }
+    kind
 }
 
 /// Depletion stage for `frac` of a node left, out of `n` stages: a tree turns
@@ -1908,8 +1923,9 @@ mod tests {
     fn atlas_fits_default_size() {
         let mut world = Packer::new(ATLAS_SIZES[0], 0);
         let mut units = Packer::new(ATLAS_SIZES[0], 1);
-        pack_all(&mut world, &mut units);
-        for (name, p) in [("world", &world), ("units", &units)] {
+        let mut big = Packer::new(ATLAS_SIZES[0], 2);
+        pack_all(&mut world, &mut units, &mut big);
+        for (name, p) in [("world", &world), ("units", &units), ("big units", &big)] {
             let fill = p.used as f32 / (p.size * p.size) as f32;
             eprintln!(
                 "atlas page {name} {0}x{0}: {1:.1}% of pixels used",
