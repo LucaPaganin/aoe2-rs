@@ -28,6 +28,12 @@ pub const TOP_BAR: f32 = 28.0;
 pub const PANEL_H: f32 = 170.0;
 pub const MINIMAP: f32 = 150.0;
 const SPEEDS: [f32; 4] = [1.0, 1.5, 2.0, 4.0];
+/// Edge scrolling: width of the sensitive band along the window border (px),
+/// top speed (px/s at zoom 1) and time to reach it when the cursor stays put.
+const EDGE_ZONE: f32 = 6.0;
+const SCROLL_SPEED: f32 = 900.0;
+const SCROLL_RAMP_SECS: f32 = 0.35;
+const SCROLL_MIN_GAIN: f32 = 0.4;
 const SAVE_FILE: &str = "ferrum-save.txt";
 
 pub struct Camera {
@@ -158,6 +164,9 @@ pub struct Game {
     /// The browser reports no mouse position until the mouse first moves, so
     /// it reads (0, 0): edge scrolling must wait for a real position.
     mouse_live: bool,
+    /// 0..=1 ramp of the edge scroll: a graze nudges the view, holding the
+    /// cursor on the edge speeds it up (see `scroll_gain`).
+    scroll_ramp: f32,
     acc: f32,
     last_middle: Option<Vec2>,
 }
@@ -210,6 +219,7 @@ impl Game {
             perf: perf::Perf::default(),
             pins: Vec::new(),
             mouse_live: false,
+            scroll_ramp: 0.0,
             acc: 0.0,
             last_middle: None,
         }
@@ -855,28 +865,39 @@ impl Game {
     }
 
     fn update_camera(&mut self, dt: f32) {
-        let speed = 900.0 * dt;
         let (mx, my) = mouse_position();
         self.mouse_live |= (mx, my) != (0.0, 0.0);
-        let edge = self.mouse_live;
-        let mut d = vec2(0.0, 0.0);
-        if is_key_down(KeyCode::Left) || (edge && (0.0..=3.0).contains(&mx)) {
-            d.x -= speed;
+        let edge = if self.mouse_live && !is_mouse_button_down(MouseButton::Middle) {
+            edge_scroll_dir(mx, my, screen_width(), screen_height())
+        } else {
+            Vec2::ZERO
+        };
+        let mut dir = edge;
+        for (key, v) in [
+            (KeyCode::Left, vec2(-1.0, 0.0)),
+            (KeyCode::Right, vec2(1.0, 0.0)),
+            (KeyCode::Up, vec2(0.0, -1.0)),
+            (KeyCode::Down, vec2(0.0, 1.0)),
+        ] {
+            if is_key_down(key) {
+                dir += v;
+            }
         }
-        if is_key_down(KeyCode::Right)
-            || (edge && mx >= screen_width() - 3.0 && mx <= screen_width())
-        {
-            d.x += speed;
-        }
-        if is_key_down(KeyCode::Up) || (edge && (0.0..=3.0).contains(&my)) {
-            d.y -= speed;
-        }
-        if is_key_down(KeyCode::Down)
-            || (edge && my >= screen_height() - 3.0 && my <= screen_height())
-        {
-            d.y += speed;
-        }
-        self.cam.offset += d;
+        // Keys go at full speed at once; only the mouse edge uses the ramp.
+        self.scroll_ramp = if edge == Vec2::ZERO {
+            0.0
+        } else {
+            (self.scroll_ramp + dt / SCROLL_RAMP_SECS).min(1.0)
+        };
+        let gain = if edge == Vec2::ZERO || dir != edge {
+            1.0
+        } else {
+            scroll_gain(self.scroll_ramp)
+        };
+        // Same speed on screen at zoom 1; a little faster when zoomed in and
+        // slower when zoomed out, so the feel stays similar at every zoom.
+        let speed = SCROLL_SPEED * self.cam.zoom.sqrt() * gain * dt;
+        self.cam.offset += dir.normalize_or_zero() * speed;
 
         if is_mouse_button_down(MouseButton::Middle) {
             let m: Vec2 = mouse_position().into();
@@ -1099,6 +1120,31 @@ fn net_game(session: Session) -> Game {
     g
 }
 
+/// Scroll direction (components in -1..=1, not normalised) for a cursor at
+/// `(mx, my)` in a window of `w` x `h`. The cursor must be inside the window:
+/// outside it the browser/OS reports stale positions.
+fn edge_scroll_dir(mx: f32, my: f32, w: f32, h: f32) -> Vec2 {
+    if !(0.0..=w).contains(&mx) || !(0.0..=h).contains(&my) {
+        return Vec2::ZERO;
+    }
+    let axis = |p: f32, size: f32| {
+        if p <= EDGE_ZONE {
+            -1.0
+        } else if p >= size - EDGE_ZONE {
+            1.0
+        } else {
+            0.0
+        }
+    };
+    vec2(axis(mx, w), axis(my, h))
+}
+
+/// Speed multiplier for the edge scroll after holding the cursor on the
+/// border for a fraction `ramp` (0..=1) of `SCROLL_RAMP_SECS`.
+fn scroll_gain(ramp: f32) -> f32 {
+    SCROLL_MIN_GAIN + (1.0 - SCROLL_MIN_GAIN) * ramp.clamp(0.0, 1.0)
+}
+
 fn window_conf() -> Conf {
     Conf {
         window_title: "Ferrum Realms".to_owned(),
@@ -1277,4 +1323,33 @@ fn unit_hint(kind: UnitKind) -> String {
         s.push_str(&format!(", +{extra:.0} vs {}", class.name()));
     }
     s
+}
+
+#[cfg(test)]
+mod scroll_tests {
+    use super::*;
+
+    #[test]
+    fn edge_zone_and_corners() {
+        let (w, h) = (1280.0, 800.0);
+        assert_eq!(edge_scroll_dir(640.0, 400.0, w, h), Vec2::ZERO);
+        assert_eq!(edge_scroll_dir(0.0, 400.0, w, h), vec2(-1.0, 0.0));
+        assert_eq!(edge_scroll_dir(w, 400.0, w, h), vec2(1.0, 0.0));
+        assert_eq!(edge_scroll_dir(640.0, 5.0, w, h), vec2(0.0, -1.0));
+        assert_eq!(edge_scroll_dir(w - 1.0, h - 1.0, w, h), vec2(1.0, 1.0));
+        assert_eq!(edge_scroll_dir(100.0, 7.5, w, h), Vec2::ZERO);
+    }
+
+    #[test]
+    fn outside_the_window_does_not_scroll() {
+        assert_eq!(edge_scroll_dir(-20.0, 100.0, 1280.0, 800.0), Vec2::ZERO);
+        assert_eq!(edge_scroll_dir(100.0, 900.0, 1280.0, 800.0), Vec2::ZERO);
+    }
+
+    #[test]
+    fn ramp_starts_gentle_and_reaches_full_speed() {
+        assert!((scroll_gain(0.0) - SCROLL_MIN_GAIN).abs() < 1e-6);
+        assert!((scroll_gain(1.0) - 1.0).abs() < 1e-6);
+        assert!(scroll_gain(0.5) > scroll_gain(0.2));
+    }
 }

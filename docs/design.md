@@ -22,6 +22,7 @@ Everything is original: name, units, buildings, art and audio.
 | 2026-12-15 | Decisions and conventions are kept in the repo (`CLAUDE.md`, this file) so they survive across sessions. |
 | 2026-12-15 | Fog of war is part of the sim, per player: tiles are visible (in sight now), explored (seen once) or unexplored. Radius-based sight (units `sight`, buildings `BuildingKind::sight`), no terrain line-of-sight yet. Seen buildings/resources stay as *ghosts* (last-seen snapshot) until the spot is seen again. The AI follows the same rules and scouts the mirrored corner when it knows nothing about the enemy. |
 | 2026-12-15 | Unit collision is *soft*: after each tick overlapping units push each other apart (`World::separate_units`, body radius in `UnitStats`). Working/fighting units hold ground (priority 8), walking units 4, idle units 1 (they yield most). Walking units are never pushed backwards, only sideways, so crowds cannot pin a unit at the edge of its destination. Pushes never enter unwalkable tiles. Units do not block pathfinding. |
+| 2026-12-17 | Camera edge scroll AoE-style: 6 px band on the window border, diagonals normalised, speed ramps from 40% to 100% over 0.35 s while the cursor stays on the edge (a graze nudges, holding runs), speed follows sqrt(zoom). Arrow keys share the direction logic at full speed. Pure helpers `edge_scroll_dir`/`scroll_gain` in `client/src/main.rs` are unit-tested. |
 | 2026-12-15 | Graphics: top-down 3/4 view with procedural sprites painted in code at startup (`client/src/art.rs`): supersampled, lit, packed in one atlas; terrain baked to a texture with shorelines. No external assets for now; real hand-made sprites can replace atlas entries later. |
 | 2026-12-15 | Three ages (Dawn → Iron → Crown). Advancing is researched at the Town Hall (Iron 400F 100G / 40 s, Crown 600F 300G / 55 s) and needs buildings: Iron needs 2 different economy/military buildings, Crown needs a Smithy and a Stable. The age gates units, buildings and technologies. All numbers: `tech.rs` and `data.rs`. |
 | 2026-12-15 | Technologies are plain data (`tech.rs`, `TECHS` table of `Effect`s). Owning one adds its effects to the player's `Modifiers` (gather speed per resource, carry capacity, attack/range/armor per `UnitClass`). Sim code reads stats through `World::unit_attack/unit_range/unit_armor` and `Modifiers`, never `UnitStats` directly, so upgrades always apply. A building researches one thing at a time, in parallel with training; cancelling refunds in full. |
@@ -46,7 +47,7 @@ Everything is original: name, units, buildings, art and audio.
 
 **Map:** 96×96 tiles, grass and water; trees, berry bushes, gold and stone
 mines as single-tile resource nodes. Players start in opposite corners with a
-Town Hall and 3 workers. Starting stock: 200 food, 200 wood, 100 gold, 200 stone.
+Town Hall, 3 workers and 1 Scout. Starting stock: 200 food, 200 wood, 100 gold, 200 stone.
 
 **Resources:** food, wood, gold, stone. Workers carry 10 units and drop them
 off at the nearest suitable building.
@@ -60,7 +61,12 @@ off at the nearest suitable building.
 | Pikeman | Infantry | 45 | 3 (2), +9 vs Cavalry | 0/2 | 1 | 1.6 | 40F 25W | 9 s | Iron |
 | Archer | Archer | 30 | 5 (1) | 0/0 | 4 | 1.7 | 25W 45G | 12 s | Iron |
 | Rider | Cavalry | 70 | 8 (3), +6 vs Archer | 1/2 | 1 | 2.6 | 70F 50G | 14 s | Iron |
+| Scout | Cavalry | 45 | 3 (1) | 0/1 | 1 | 3.4 | 80F (not trainable yet) | 12 s | Dawn |
 | Ram | Siege | 160 | 2 (40) | 1/8 | 1 | 1.1 | 160W 70G | 20 s | Crown |
+
+The Scout is the starting explorer: fast, sight 12 tiles, fragile. The AI keeps
+it out of its attack waves. Its art is provisional (the Rider sheets drawn at
+85%); a dedicated 3D model is still to do.
 
 **Buildings**
 

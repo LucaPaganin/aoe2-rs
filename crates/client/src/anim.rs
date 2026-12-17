@@ -52,7 +52,7 @@ pub const WORK_CYCLE: f32 = 0.9;
 /// the feet roughly match the ground speed in the sheets.
 pub fn cycle_len(kind: UnitKind) -> f32 {
     match kind {
-        UnitKind::Rider => 1.3,
+        UnitKind::Rider | UnitKind::Scout => 1.3,
         // 4 frames = a quarter turn of the wheels (`recipes.py::build_ram`).
         UnitKind::Ram => 0.33,
         // Measured on the mocap walk (`tools/blender/villager.py` report): 0.58 tiles.

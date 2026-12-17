@@ -150,6 +150,8 @@ pub enum UnitKind {
     Archer,
     Rider,
     Ram,
+    /// Fast, fragile explorer; only the starting unit, not trainable.
+    Scout,
 }
 
 pub struct UnitStats {
@@ -270,6 +272,24 @@ const RIDER: UnitStats = UnitStats {
     cost: Stock::new(70, 0, 50, 0),
     train_time: 14.0,
 };
+const SCOUT: UnitStats = UnitStats {
+    name: "Scout",
+    class: UnitClass::Cavalry,
+    hp: 45.0,
+    speed: 3.4,
+    attack: 3.0,
+    attack_type: AttackType::Melee,
+    bonus: &[],
+    building_attack: 1.0,
+    armor_melee: 0.0,
+    armor_pierce: 1.0,
+    range: 1,
+    cooldown: 1.5,
+    sight: 12.0,
+    radius: 0.32,
+    cost: Stock::new(80, 0, 0, 0),
+    train_time: 12.0,
+};
 const RAM: UnitStats = UnitStats {
     name: "Ram",
     class: UnitClass::Siege,
@@ -290,13 +310,14 @@ const RAM: UnitStats = UnitStats {
 };
 
 impl UnitKind {
-    pub const ALL: [UnitKind; 6] = [
+    pub const ALL: [UnitKind; 7] = [
         Self::Worker,
         Self::Soldier,
         Self::Pikeman,
         Self::Archer,
         Self::Rider,
         Self::Ram,
+        Self::Scout,
     ];
 
     pub fn stats(self) -> &'static UnitStats {
@@ -307,6 +328,7 @@ impl UnitKind {
             Self::Archer => &ARCHER,
             Self::Rider => &RIDER,
             Self::Ram => &RAM,
+            Self::Scout => &SCOUT,
         }
     }
 
@@ -322,7 +344,7 @@ impl UnitKind {
     /// Age that must have been reached to train this unit.
     pub fn age(self) -> Age {
         match self {
-            Self::Worker | Self::Soldier => Age::Dawn,
+            Self::Worker | Self::Soldier | Self::Scout => Age::Dawn,
             Self::Pikeman | Self::Archer | Self::Rider => Age::Iron,
             Self::Ram => Age::Crown,
         }

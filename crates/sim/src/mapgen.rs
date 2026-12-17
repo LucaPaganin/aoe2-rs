@@ -145,6 +145,14 @@ pub fn skirmish(seed: u64, size: i32, names: [&str; 2]) -> World {
         }
     }
 
+    // A scout to explore with, next to the town hall.
+    for (p, &c) in centers.iter().enumerate() {
+        let want = TilePos::new(c.x + 2, c.y + 2);
+        if let Some(t) = world.map.nearest_walkable(want, 6) {
+            world.spawn_unit(p as u8, UnitKind::Scout, t.center());
+        }
+    }
+
     world.update_vision();
     world
 }
@@ -201,5 +209,25 @@ pub fn spawn_armies(world: &mut World, per_side: usize) {
                 target: targets[p],
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_player_starts_with_a_scout() {
+        let w = skirmish(7, 96, ["A", "B"]);
+        for p in 0..2u8 {
+            let scouts = w
+                .entities
+                .values()
+                .filter(|e| e.owner == Some(p) && e.unit_kind() == Some(UnitKind::Scout))
+                .count();
+            assert_eq!(scouts, 1, "player {p}");
+        }
+        let (scout, rider) = (UnitKind::Scout.stats(), UnitKind::Rider.stats());
+        assert!(scout.speed > rider.speed && scout.sight > rider.sight);
     }
 }
