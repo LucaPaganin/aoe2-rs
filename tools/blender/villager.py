@@ -49,7 +49,8 @@ ANIMS = {
     "mine": ("TreeChopping_Loop", 8, False, {}),  # same overhead swing, pickaxe in hand
     # Work loops from the free clips (no prop except the hammer). `opts`: range = part of the clip
     # to use, pingpong = go there and back so the loop has no seam.
-    "build": ("Rig|Rig|Fixing_Kneeling", 8, False, {"range": (0.2, 0.8), "pingpong": True}),
+    # build: the kneeling pose is frozen on one frame; the mallet swing is authored (HAMMER_SWING)
+    "build": ("Rig|Rig|Fixing_Kneeling", 8, False, {"range": (0.45, 0.45)}),
     "forage": ("Farm_Harvest", 8, False, {}),
     "farm": ("Farm_PlantSeed", 8, False, {}),
 }
@@ -73,7 +74,7 @@ POSTURE = {"deg": -12.0}  # extra backward bend of the spine for idle/walk (the 
 # Two-handed grip. Handle runs from z=-0.10 (butt) to 0.64 (head at 0.58) in tool units; the right
 # hand (the clip's own) holds high under the head, the left hand is brought to the butt end by IK.
 AXE = {"sign": 1.0, "roll": 0.0, "grip_along": 0.40, "scale": 1.2, "left_z": 0.08, "pole_r": -105.0, "pole_l": -105.0}
-HAMMER = {"sign": 1.0, "roll": 0.0}
+HAMMER = {"scale": 1.5, "pole": -45.0}
 HAT_FOLLOW = 0.3  # how much of the head tilt the hat follows (1 = glued to the skull)
 
 
@@ -375,10 +376,11 @@ def make_loads():
 
 
 def make_hammer():
-    """Builder's mallet in tool-local coords: handle along +Z, head across it."""
-    handle = cyl((0, 0, 0.14), (0, 0, 1), 0.02, 0.40, segs=8, side=WOOD, cap=WOOD)
-    head = box((0, 0, 0.34), (0.20, 0.09, 0.09), STEEL)
-    head += box((0, 0, 0.34), (0.205, 0.07, 0.07), BELT)  # leather-wrapped middle
+    """Builder's mallet in tool-local coords: handle along +Z (grip near z=0.10), striking faces along X."""
+    handle = cyl((0, 0, 0.14), (0, 0, 1), 0.026, 0.44, segs=8, side=WOOD, cap=WOOD)
+    head = box((0, 0, 0.38), (0.26, 0.12, 0.12), (0.52, 0.54, 0.60))
+    head += box((0.125, 0, 0.38), (0.04, 0.13, 0.13), STEEL)   # lighter striking faces
+    head += box((-0.125, 0, 0.38), (0.04, 0.13, 0.13), STEEL)
     return mesh_from("hammer", handle + head)
 
 
@@ -506,9 +508,8 @@ def main(argv):
         samples = int(argv[argv.index("--samples") + 1])
     if "--posture" in argv:
         POSTURE["deg"] = float(argv[argv.index("--posture") + 1])
-    for k2 in ("sign", "roll"):
-        if f"--hammer-{k2}" in argv:
-            HAMMER[k2] = float(argv[argv.index(f"--hammer-{k2}") + 1])
+    if "--hammer-pole" in argv:
+        HAMMER["pole"] = float(argv[argv.index("--hammer-pole") + 1])
     for sd in ("r", "l"):
         if f"--pole-{sd}" in argv:
             AXE["pole_" + sd] = float(argv[argv.index(f"--pole-{sd}") + 1])
@@ -574,13 +575,28 @@ def main(argv):
         basis = Matrix((x, y, z)).transposed().to_4x4()
         return Matrix.Translation(g) @ basis @ Matrix.Scale(AXE["scale"], 4) @ Matrix.Translation((0, 0, -AXE["grip_along"]))
 
-    # One-handed hammer: tool z axis along the knuckle line of the right hand.
-    kn = (bones["pinky_01_r"].head_local - bones["index_01_r"].head_local).normalized() * HAMMER["sign"]
-    gp = bones["hand_r"].head_local.lerp(bones["middle_01_r"].head_local, 0.5)
-    hx_ = (Vector((0, 0, 1)) - kn * kn.z).normalized()
-    hx_ = Matrix.Rotation(math.radians(HAMMER["roll"]), 3, kn) @ hx_
-    hbasis = Matrix((hx_, kn.cross(hx_), kn)).transposed().to_4x4()
-    hammer_off = rest_offset("hand_r", Matrix.Translation(gp) @ hbasis @ Matrix.Scale(1.2, 4) @ Matrix.Translation((0, 0, -0.10)))
+    # Mallet swing (armature space, kneeling pose frozen): u -> (hand position, handle direction).
+    HAMMER_SWING = [
+        (0.00, (-0.28, -0.50, 1.05), (0.0, 0.10, 1.00)),    # raised above the head
+        (0.25, (-0.18, -0.58, 0.50), (0.0, -0.50, -0.87)),  # strike, head low in front
+        (0.35, (-0.20, -0.55, 0.58), (0.0, -0.42, -0.91)),  # rebound
+        (0.65, (-0.26, -0.52, 0.80), (0.0, -0.30, 0.95)),   # lifted again
+        (1.00, (-0.28, -0.50, 1.05), (0.0, 0.10, 1.00)),
+    ]
+
+    def hammer_pose(u):
+        for (u0, g0, d0), (u1, g1, d1) in zip(HAMMER_SWING, HAMMER_SWING[1:]):
+            if u0 <= u <= u1:
+                t = (u - u0) / (u1 - u0)
+                t = t * t if u0 == 0.0 else t * t * (3 - 2 * t)
+                return Vector(g0).lerp(Vector(g1), t), Vector(d0).normalized().slerp(Vector(d1).normalized(), t)
+        return Vector(HAMMER_SWING[0][1]), Vector(HAMMER_SWING[0][2]).normalized()
+
+    def hammer_matrix(g, d):
+        z = d.normalized()
+        x = Vector((0, -z.z, z.y)).normalized()
+        basis = Matrix((x, z.cross(x), z)).transposed().to_4x4()
+        return Matrix.Translation(g) @ basis @ Matrix.Scale(HAMMER["scale"], 4) @ Matrix.Translation((0, 0, -0.10))
 
     # Both hands by IK; targets and elbow poles are empties.
     mk = lambda n, par=None: (lambda o: (bpy.context.collection.objects.link(o), setattr(o, "parent", par), o)[2])(bpy.data.objects.new(n, None))
@@ -617,6 +633,7 @@ def main(argv):
             iks["l"][1].matrix_world = Matrix.Translation(sp @ Vector((0, 0, AXE["left_z"])))
             for c, _ in iks.values():
                 c.influence = 1.0
+            iks["r"][0].pole_angle = math.radians(AXE["pole_r"])
             bpy.context.view_layer.update()
             ev = arm.evaluated_get(bpy.context.evaluated_depsgraph_get())
             for side, hand in (("r", "hand_r"), ("l", "hand_l")):
@@ -630,7 +647,18 @@ def main(argv):
                 c.influence = 0.0
         if anim == "build":
             hammer.hide_render = False
-            hammer.matrix_world = pb_world("hand_r") @ hammer_off
+            g, d = hammer_pose(u)
+            hm = arm.matrix_world @ hammer_matrix(g, d)
+            hammer.matrix_world = hm
+            iks["r"][1].matrix_world = Matrix.Translation(hm @ Vector((0, 0, 0.10)))
+            iks["r"][0].influence = 1.0
+            iks["l"][0].influence = 0.0
+            iks["r"][0].pole_angle = math.radians(HAMMER["pole"])
+            bpy.context.view_layer.update()
+            ev = arm.evaluated_get(bpy.context.evaluated_depsgraph_get())
+            tip = ev.matrix_world @ ev.pose.bones["hand_r"].tail
+            build_err.append((tip - iks["r"][1].matrix_world.translation).length)
+            build_out.append((ev.pose.bones["lowerarm_r"].head - ev.pose.bones["upperarm_r"].head).x)
         if anim.startswith("carry"):
             load = bundle if anim == "carry" else loads[anim]
             load.hide_render = False
@@ -644,7 +672,7 @@ def main(argv):
 
     os.makedirs(out, exist_ok=True)
     report = []
-    ik_err, elbow_drop = [], []
+    ik_err, elbow_drop, build_err, build_out = [], [], [], []
     for anim in anims:
         aname, nfr, aligned, opts = ANIMS[anim]
         act = bpy.data.actions[aname]
@@ -705,6 +733,8 @@ def main(argv):
                     set_mask(objs, 0, toon, mask)
     if ik_err:
         report.append(f"hands to handle: mean {sum(ik_err) / len(ik_err) * 100:.1f} cm, max {max(ik_err) * 100:.1f} cm; elbow below shoulder-hand line: mean {sum(elbow_drop) / len(elbow_drop) * 100:.1f} cm")
+    if build_err:
+        report.append(f"mallet hand to handle: mean {sum(build_err) / len(build_err) * 100:.1f} cm, max {max(build_err) * 100:.1f} cm; elbow x offset from shoulder {sum(build_out) / len(build_out) * 100:.1f} cm")
     for fn in ("_raw.png", "_mask.png"):
         p = f"{out}/{fn}"
         if os.path.exists(p):

@@ -78,7 +78,7 @@ clip, would be hand-posed), other units reuse the same body with other clothes/w
 
 ## Build, forage, farm, woman (update)
 
-- build = `Fixing_Kneeling` (middle part, ping-pong so the loop has no seam) with a mallet in the right hand;
+- build = kneeling pose frozen from `Fixing_Kneeling`, with a mallet swing authored like the axe (`HAMMER_SWING`: raised above the head, strike, rebound, IK on the right hand, big mallet);
   forage = `Farm_Harvest`; farm = `Farm_PlantSeed`. All CC0, no retarget.
 - Woman: `Mannequin_F` (same skeleton, so the male clips drive it): dress = body faces in team colour down to
   mid-calf with the hem flared outwards, kerchief and ponytail instead of the straw hat.
