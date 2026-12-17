@@ -61,7 +61,7 @@ cargo run --release -p realms-client -- 1 --scene joust --zoom 3     # two lines
 4. The same body and scale as the other 3D soldiers; horse back 1.45 m, rider head above the horse's head.
 5. Head cover on the head: the head-top vertices of the skinned body against the same point carried by the helm/hat, `head cover` 0.0 cm in `report.txt`; look at one frame enlarged with the cover hidden (`RIDER_HIDE_HELMET=1`) if in doubt.
    Elbows bent: `elbow angle` (deviation from straight) 55 to 70 deg while galloping, at least 39 in the thrust.
-6. Upright back: shoulders over the pelvis, tilt printed per animation in `report.txt` (`trunk tilt`, mean -2 deg walk, -1 in the attack; the rest spine leans back, so `LEAN = 9` per spine bone is needed; Luca: "devono stare dritti"). The mannequin's rest spine leans back, so 
+6. Upright back: shoulders over the pelvis, tilt printed per animation in `report.txt` (`trunk tilt`: mean -2 deg walking, -1 in the attack; Luca: "devono stare dritti"). The mannequin's rest spine leans back, so `LEAN = 9` per spine bone is needed.
 7. The thrust lands on frame 0 and the strip is played over the attack cooldown (`WorkKind::Attack`, like the pikeman).
 8. Atlas: the units with a big cell (rider, scout, ram) live on their own third page (`art.rs::big_cell_kind`):
    units page 59.1 %, big units page 34.7 % (knight 20.4 % with the old ram, scout 14.3 %), test limit 85 % each.

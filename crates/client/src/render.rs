@@ -414,12 +414,18 @@ fn draw_entities(game: &Game) -> usize {
         }
         let selected = game.selection.contains(&e.id);
         match e.kind {
-            EntityKind::Unit(_) => {
+            EntityKind::Unit(k) => {
                 if selected || e.hp < e.max_hp {
                     let p = cam.to_screen(draw_pos(game, e));
+                    // riders sit above the horse: the bar goes over the rider's head, not on it
+                    let up = if matches!(k, UnitKind::Rider | UnitKind::Scout) {
+                        0.98
+                    } else {
+                        0.72
+                    };
                     bar(
                         p.x - t * 0.25,
-                        p.y - t * 0.72,
+                        p.y - t * up,
                         t * 0.5,
                         e.hp / e.max_hp,
                         hp_color(e.hp / e.max_hp),
