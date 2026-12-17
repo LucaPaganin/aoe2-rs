@@ -37,13 +37,32 @@ ANIMS = {
 
 COATS = {"knight": (0.45, 0.24, 0.12), "scout": (0.62, 0.45, 0.26)}  # chestnut, dun
 DARK = (0.11, 0.08, 0.06)  # mane, tail, hooves
+BLAZE = (0.90, 0.84, 0.72)  # white stripe down the face
 LEATHER, WOOD, STEEL, EDGE = (0.40, 0.27, 0.15), (0.60, 0.43, 0.24), (0.70, 0.69, 0.67), (0.96, 0.95, 0.92)
 TEAM = V.TEAM
 SEAT_UP = 0.02  # pelvis above the horse's back (m)
 SEAT_Y = 0.0  # pelvis behind (+) / ahead (-) of the back bone (m)
 FOOT = (0.50, 0.02, -0.60)  # stirrup relative to the pelvis, right foot sign handled below
-LEAN = 9.0  # per spine bone: puts the shoulders over the pelvis (measured: 'trunk tilt' in report.txt)
+LEAN = 11.0  # per spine bone: puts the shoulders over the pelvis (measured: 'trunk tilt' in report.txt)
+ELBOW_OUT = 0.27  # wanted distance of each elbow from the body's centre line (m): tucked, not flared, not inside the chest
 NOD = 0.0   # extra forward nod of neck and head, degrees each  # spine lean per bone, degrees
+
+
+def close_horse(hm):
+    """The pack's horse mesh is open at the front of the face (seen from the front the head was see-through):
+    fill every hole made of boundary edges and recompute the normals outwards. Returns (holes before, after)."""
+    import bmesh
+
+    bm = bmesh.new()
+    bm.from_mesh(hm.data)
+    before = sum(1 for e in bm.edges if e.is_boundary)
+    bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if e.is_boundary], sides=16)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    after = sum(1 for e in bm.edges if e.is_boundary)
+    bm.to_mesh(hm.data)
+    bm.free()
+    hm.data.update()
+    return before, after
 
 
 def colour_horse(hm, coat):
@@ -54,6 +73,11 @@ def colour_horse(hm, coat):
     flat = []
     for p in me.polygons:
         c = coat if p.material_index == 0 else DARK
+        ctr = p.center
+        if p.material_index == 0 and ctr.y < -3.55 and ctr.z > 4.9:  # the head: a lighter coat, so it reads against the chest
+            c = tuple(min(1.0, 1.35 * k + 0.02) for k in coat)
+            if abs(ctr.x) < 0.2 and p.normal.y < -0.1 and ctr.z > 5.2:  # blaze down the face
+                c = BLAZE
         flat += [*V.srgb(c), 0.0] * p.loop_total
     att.data.foreach_set("color", flat)
     for p in me.polygons:
@@ -144,7 +168,7 @@ def main(argv):
     frames_only = None
     if "--frames" in argv:
         frames_only = {int(x) for x in argv[argv.index("--frames") + 1].split(",")}
-    for k, v in (("lean", "LEAN"), ("nod", "NOD"), ("seat_up", "SEAT_UP"), ("seat_y", "SEAT_Y")):
+    for k, v in (("lean", "LEAN"), ("nod", "NOD"), ("elbow", "ELBOW_OUT"), ("seat_up", "SEAT_UP"), ("seat_y", "SEAT_Y")):
         if f"--{k}" in argv:
             globals()[v] = float(argv[argv.index(f"--{k}") + 1])
 
@@ -166,6 +190,8 @@ def main(argv):
     for o in new:
         if o not in (harm, hm):
             bpy.data.objects.remove(o)
+    holes = close_horse(hm)
+    print('HORSE HOLES (boundary edges before, after)', holes)
     colour_horse(hm, COATS[unit])
     harm.animation_data_create()
     harm.rotation_mode = "XYZ"
@@ -193,11 +219,12 @@ def main(argv):
     helmet = make_kettle(htop, hy, hx) if scout else make_knight_helm(htop, hy, hx)
     head_ids = [v.index for v in body.data.vertices if v.co.z > htop - 0.12]
     head_rest = sum((body.data.vertices[i].co for i in head_ids), Vector((0, 0, 0))) / len(head_ids)
+    eyes = V.mesh_from("eyes", sum((V.ellipsoid((sx * 0.50, -4.18, 6.22), (0.11, 0.11, 0.11), segs=8, rings=4, col=(0.05, 0.04, 0.04)) for sx in (-1, 1)), []))
     belt = V.make_belt(arm, body)
     lance = make_lance(1.7, 0.30, heavy=False) if scout else make_lance()
     saddle = make_saddle()
     reins = V.mesh_from("reins", rein((0, 0, 0), (0, 0.1, 0)))
-    static = [body, helmet, belt, lance, saddle, reins, hm]
+    static = [body, helmet, belt, lance, saddle, reins, hm, eyes]
     toon, mask = V.make_materials(static)
     sc = V.setup_scene(samples)
 
@@ -230,6 +257,7 @@ def main(argv):
 
     mk = lambda nm, par=None: (lambda o: (bpy.context.collection.objects.link(o), setattr(o, "parent", par), o)[2])(bpy.data.objects.new(nm, None))
     iks, crs, last_pole = {}, {}, {}
+    side_axis = [Vector((1, 0, 0))]  # the rider's own right-left axis in the world, set per frame
     # (bone, shoulder/hip bone for the pole, sign of x)
     for key, bone, root, sx_ in (("hr", "hand_r", "upperarm_r", -1.0), ("hl", "hand_l", "upperarm_l", 1.0), ("fr", "foot_r", "thigh_r", -1.0), ("fl", "foot_l", "thigh_l", 1.0)):
         tgt, pole = mk(f"ik_t_{key}"), mk(f"ik_p_{key}", arm)
@@ -249,12 +277,14 @@ def main(argv):
         last_pole[key] = -90.0
 
     def solve(key, target):
-        """IK `key` (hand or foot bone matrix target); tries pole angles, keeps the best. Returns the error (m)."""
+        """IK `key` (hand or foot bone matrix target); tries pole angles. Feet: first angle that reaches. Hands: of
+        all the angles that reach, the one whose elbow is closest to the body and lowest (elbows tucked in, not
+        flared out like an ape's). Returns the error (m)."""
         c, tgt, bone = iks[key]
         tgt.matrix_world = target
         c.influence = crs[key].influence = 1.0
-        cands = [last_pole[key]] + [a for a in (-90.0, -45.0, -135.0, 0.0, 180.0, 45.0, 90.0, -180.0) if a != last_pole[key]]
-        best = None
+        cands = [last_pole[key]] + [a for a in (-90.0, -45.0, -135.0, 0.0, 180.0, 45.0, 90.0, -180.0, -67.5, -112.5, -22.5, -157.5, 22.5, 67.5, 112.5, 157.5) if a != last_pole[key]]
+        best, good = None, []
         for pa in cands:
             c.pole_angle = math.radians(pa)
             bpy.context.view_layer.update()
@@ -263,7 +293,15 @@ def main(argv):
             if best is None or err < best[0]:
                 best = (err, pa)
             if err < 0.03:
-                break
+                if key[0] == "f":
+                    best = (err, pa)
+                    break
+                el = pb_world(f"lowerarm_{key[1]}").translation - pb_world("pelvis").translation
+                lateral = abs(el.dot(side_axis[0]))
+                good.append((abs(lateral - ELBOW_OUT) + 0.4 * max(0.0, el.z - 0.30), err, pa))
+        if good:
+            _, e_, pa_ = min(good)
+            best = (e_, pa_)
         last_pole[key] = best[1]
         c.pole_angle = math.radians(best[1])
         bpy.context.view_layer.update()
@@ -321,6 +359,7 @@ def main(argv):
         for d in dirs:
             psi = math.radians(DIRS[d])
             R3 = Matrix.Rotation(psi, 3, "Z")
+            side_axis[0] = R3 @ Vector((1, 0, 0))
             R4 = Matrix.Rotation(psi, 4, "Z")
             for i in range(nfr):
                 if frames_only is not None and i not in frames_only:
@@ -381,7 +420,7 @@ def main(argv):
                     u, lw, hd = (pb_world(f"{n}_{side}").translation for n in ("upperarm", "lowerarm", "hand"))
                     elbow.append((anim, math.degrees((lw - u).angle(hd - lw)) if False else 180.0 - math.degrees((u - lw).angle(hd - lw))))
                 fwd = R3 @ Vector((0, -1, 0))
-                trunk = (pb_world("upperarm_l").translation + pb_world("upperarm_r").translation) / 2 - pel
+                trunk = pb_world("neck_01").translation - pel
                 tilt.append((anim, math.degrees(math.atan2(trunk.dot(fwd), trunk.z))))
                 # the lance keeps its own direction; only the hand's fist may flip (it has no direction)
                 lz = axis_r.normalized()
@@ -405,6 +444,11 @@ def main(argv):
                 want = helmet.matrix_world @ head_rest
                 cover_err.append((anim, (got - want).length))
                 if os.environ.get('RIDER_DEBUG'):
+                    from bpy_extras.object_utils import world_to_camera_view as w2c0
+                    for nm, lp in (("nose", Vector((0, -5.0, 5.2))), ("tail", Vector((0, 4.0, 4.5)))):
+                        wp = harm.matrix_world @ lp
+                        c0 = w2c0(sc, sc.camera, wp)
+                        print("DBG2", d, nm, round(c0.x * CELL), round((1 - c0.y) * CELL), "psi", round(math.degrees(psi)))
                     from bpy_extras.object_utils import world_to_camera_view as w2c
 
                     def px(v):
@@ -412,8 +456,11 @@ def main(argv):
                         return (round(c.x * CELL), round((1 - c.y) * CELL))
 
                     print("DBG got", px(got), "want", px(want), "Head bone", px(pb_world("Head").translation), "helmet origin", px(helmet.matrix_world.translation), "arm.loc", tuple(round(c, 2) for c in arm.location))
-                objs = [body, helmet, belt, lance, saddle, reins, hm]
+                eyes.matrix_world = harm.matrix_world @ harm.pose.bones["Head"].matrix @ hbones["Head"].matrix_local.inverted()
+                objs = [body, helmet, belt, lance, saddle, reins, hm, eyes]
                 helmet.hide_render = bool(os.environ.get('RIDER_HIDE_HELMET'))
+                for o_ in (body, helmet, belt, lance, saddle, reins, eyes):
+                    o_.hide_render = bool(os.environ.get('RIDER_HORSE_ONLY'))
                 V.set_mask(objs, 0, toon, mask)
                 sc.render.filepath = f"{out}/_raw.png"
                 bpy.ops.render.render(write_still=True)
@@ -441,7 +488,7 @@ def main(argv):
             report.append(f"{an}: elbow angle (180 = straight) mean {sum(el) / len(el):.0f}, max {max(el):.0f}, min {min(el):.0f} deg")
         t = [x for a, x in tilt if a == an]
         if t:
-            report.append(f"{an}: trunk tilt (shoulders over pelvis, + = forward) mean {sum(t) / len(t):.1f} deg, min {min(t):.1f}, max {max(t):.1f}")
+            report.append(f"{an}: trunk tilt (base of the neck over the pelvis, + = forward) mean {sum(t) / len(t):.1f} deg, min {min(t):.1f}, max {max(t):.1f}")
     for an in anims:
         e = [v for a, _d, _i, ee in stat if a == an for v in [max(ee.values())]]
         if e:
@@ -449,7 +496,7 @@ def main(argv):
         m = [x for x in margins if x[1].startswith(an)]
         if m:
             report.append(f"{an} cell margin: smallest {min(m)[0]} px at {min(m)[1]} (0 = cut by the cell edge)")
-    for fn in ("_raw.png", "_mask.png"):
+    for fn in ((() if os.environ.get("RIDER_KEEP_RAW") else ("_raw.png",)) + ("_mask.png",)):
         if os.path.exists(f"{out}/{fn}"):
             os.remove(f"{out}/{fn}")
     open(f"{out}/report.txt", "w").write("\n".join(report) + "\n")

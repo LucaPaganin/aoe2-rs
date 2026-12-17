@@ -8,6 +8,7 @@ Script: `tools/blender/rider.py`. Replaces `assets/units/rider_*.png`. The scout
 | Part | How |
 |---|---|
 | Horse | the pack's mesh, chestnut coat and dark mane/tail/hooves as vertex colours, scale 0.31 (back 1.45 m) |
+| Face | lighter coat on the head, a white blaze down the face and two dark eyes, so the head reads against the chest when the horse comes towards the camera (before, the head was the same flat brown as the chest and looked missing) |
 | Gait | the horse's own `Run` clip, 4 frames; the rider has no clip at all (see below) |
 | Helm | bright steel dome, brass brow band, nasal, cheek plates, neck guard, tall team-colour plume with a tail |
 | Saddle cloth, pennon, tunic, plume | team colour (recoloured per player) |
@@ -61,7 +62,8 @@ cargo run --release -p realms-client -- 1 --scene joust --zoom 3     # two lines
 4. The same body and scale as the other 3D soldiers; horse back 1.45 m, rider head above the horse's head.
 5. Head cover on the head: the head-top vertices of the skinned body against the same point carried by the helm/hat, `head cover` 0.0 cm in `report.txt`; look at one frame enlarged with the cover hidden (`RIDER_HIDE_HELMET=1`) if in doubt.
    Elbows bent: `elbow angle` (deviation from straight) 55 to 70 deg while galloping, at least 39 in the thrust.
-6. Upright back: shoulders over the pelvis, tilt printed per animation in `report.txt` (`trunk tilt`: mean -2 deg walking, -1 in the attack; Luca: "devono stare dritti"). The mannequin's rest spine leans back, so `LEAN = 9` per spine bone is needed.
+6. Upright back: shoulders over the pelvis, tilt printed per animation in `report.txt` (`trunk tilt`, base of the neck over the pelvis: -1 deg; Luca: "devono stare dritti"). The mannequin's rest spine leans back, so `LEAN = 11` per spine bone is needed.
 7. The thrust lands on frame 0 and the strip is played over the attack cooldown (`WorkKind::Attack`, like the pikeman).
-8. Atlas: the units with a big cell (rider, scout, ram) live on their own third page (`art.rs::big_cell_kind`):
+8. Elbows tucked: of all pole angles that reach the grip, the elbow closest to 0.27 m from the body's centre line wins (`ELBOW_OUT`), so the arms do not flare out. Horse face: eyes and blaze visible in the south view.
+9. Atlas: the units with a big cell (rider, scout, ram) live on their own third page (`art.rs::big_cell_kind`):
    units page 59.1 %, big units page 34.7 % (knight 20.4 % with the old ram, scout 14.3 %), test limit 85 % each.
