@@ -1,7 +1,7 @@
 # House (3D prototype, first building)
 
-Status: **prototype for Luca's checkpoint**. Not yet wired into the game
-(`assets/units/building_house.png` is still the old PR #17 box). One building
+Status: **approved by Luca (2026-12-18) and wired in** (`assets/units/building_house.png`,
+checked in a real match). One building
 first; the others follow only if this one passes.
 
 ## Method
@@ -39,5 +39,4 @@ team colour with darker shingle courses.
 
 - Flat colours and no texture detail on plaster (the units are the same style).
 - Woodpile reads as planks; the chimney top is plain.
-- Wired into the client only after the checkpoint (it replaces
-  `building_house.png`; the client needs no code change, same size and format).
+- Wired in: it replaces `building_house.png` (same size and format, no client code change).
