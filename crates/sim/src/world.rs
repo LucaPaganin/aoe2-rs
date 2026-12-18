@@ -553,7 +553,10 @@ impl World {
             e.hp = 1.0;
             e.progress = 0.0;
         }
-        self.map.occupy(rect, Some(id));
+        // Farms are flat fields: units walk across them (also while they are
+        // still a foundation), but nothing else can be built on them.
+        self.map
+            .occupy_with(rect, Some(id), kind == BuildingKind::Farm);
         self.entities.insert(id, e);
         self.grid.note_new(id);
         Some(id)
@@ -3029,6 +3032,42 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn units_walk_across_farms_but_nothing_is_built_on_them() {
+        let mut w = world();
+        let farm = w
+            .spawn_building(0, BuildingKind::Farm, TilePos::new(12, 10), true)
+            .unwrap();
+        // A water wall with a gap exactly where the farm lies: the only way
+        // across is over the field.
+        for y in 0..40 {
+            for x in [12, 13] {
+                if !(10..12).contains(&y) {
+                    w.map
+                        .set_terrain(TilePos::new(x, y), crate::map::Terrain::Water);
+                }
+            }
+        }
+        assert!(w.map.is_walkable(TilePos::new(12, 10)));
+        assert!(!w.can_place(BuildingKind::House, TilePos::new(12, 10)));
+        let soldier = w.spawn_unit(0, UnitKind::Soldier, Vec2::new(5.5, 10.5));
+        w.issue(
+            0,
+            Command::Move {
+                units: vec![soldier],
+                target: Vec2::new(20.5, 10.5),
+            },
+        )
+        .unwrap();
+        run(&mut w, 15.0);
+        assert!(w.entities[&soldier].pos.x > 19.0, "soldier did not cross");
+        // When the farm is gone the tiles are ordinary ground again.
+        w.entities.get_mut(&farm).unwrap().hp = 0.0;
+        run(&mut w, 0.2);
+        assert!(!w.entities.contains_key(&farm));
+        assert!(w.map.is_free(TilePos::new(12, 10)));
     }
 
     #[test]

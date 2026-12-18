@@ -15,6 +15,8 @@ pub struct Map {
     pub height: i32,
     terrain: Vec<Terrain>,
     occupant: Vec<Option<EntityId>>,
+    /// Occupied tiles that units may still walk over (farms).
+    passable: Vec<bool>,
 }
 
 impl Map {
@@ -25,6 +27,7 @@ impl Map {
             height,
             terrain: vec![Terrain::Grass; n],
             occupant: vec![None; n],
+            passable: vec![false; n],
         }
     }
 
@@ -59,23 +62,39 @@ impl Map {
         }
     }
 
-    /// Units can stand on this tile.
+    /// Units can stand on this tile: grass that is empty or walk-through
+    /// (a farm).
     pub fn is_walkable(&self, t: TilePos) -> bool {
+        self.in_bounds(t)
+            && self.terrain(t) == Terrain::Grass
+            && (self.occupant(t).is_none() || self.passable[self.idx(t)])
+    }
+
+    /// Grass with nothing built on it, walk-through objects included.
+    pub fn is_free(&self, t: TilePos) -> bool {
         self.in_bounds(t) && self.terrain(t) == Terrain::Grass && self.occupant(t).is_none()
     }
 
-    /// Every tile of `r` is walkable (a building could be placed there).
+    /// Every tile of `r` is free (a building could be placed there).
     pub fn is_area_free(&self, r: Rect) -> bool {
-        r.tiles().all(|t| self.is_walkable(t))
+        r.tiles().all(|t| self.is_free(t))
     }
 
-    pub fn occupy(&mut self, r: Rect, id: Option<EntityId>) {
+    /// Marks `r` as taken by `id` (or free again with `None`). With
+    /// `passable`, units can still walk over the tiles, but nothing else can
+    /// be built there.
+    pub fn occupy_with(&mut self, r: Rect, id: Option<EntityId>, passable: bool) {
         for t in r.tiles() {
             if self.in_bounds(t) {
                 let i = self.idx(t);
                 self.occupant[i] = id;
+                self.passable[i] = id.is_some() && passable;
             }
         }
+    }
+
+    pub fn occupy(&mut self, r: Rect, id: Option<EntityId>) {
+        self.occupy_with(r, id, false);
     }
 
     /// Closest walkable tile to `from` (ring search), within `max_radius`.
