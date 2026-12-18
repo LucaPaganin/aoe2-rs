@@ -41,6 +41,12 @@ def place_parts(m, spec, srcdir_of):
         parts = recipes.build_house(spec["size"], spec)
         spec["_first"] = [parts[0]]
         return parts, parts
+    if spec.get("recipe"):
+        import bld_recipes
+
+        parts = bld_recipes.RECIPES[spec["recipe"]](spec["size"], spec)
+        spec["_first"] = [parts[0]]
+        return parts, parts
     for p in spec.get("parts", []):
         sdir = srcdir_of(m, p["source"])
         tex = os.path.join(sdir, p["textures"]) if "textures" in p else None
@@ -139,7 +145,7 @@ def render_building(m, name, srcdir_of, cache, samples, out, report):
         print(f"  {name}: height squashed to {zs:.2f} for an overhang of {spec['max_overhang']} tiles")
     hub = spec.get("_hub")
     if hub is not None:
-        hub = hub + root.location
+        hub = Vector((hub.x, hub.y, hub.z * root.scale.z)) + root.location
     flag_h = spec.get("flag", 0.0)
     if flag_h:
         # back-left corner by default, like the painted buildings' flags

@@ -232,84 +232,84 @@ wall_h = 1.9
 rise = 0.85
 
 [building.lumbercamp]
-max_overhang = 0.5   # tiles above the footprint: heights are squashed to fit
+# own model (bld_recipes.build_lumbercamp), see docs/sprite-buildings.md
 size = 2
-flag = 0.8
-parts = [{ source = "village", model = "Buildings/FBX/Sawmill.fbx" }]
+recipe = "lumbercamp"
+tile_m = 2.15
+fill = 0.94
+max_overhang = 0.6
 
 [building.smithy]
-max_overhang = 0.55   # tiles above the footprint: heights are squashed to fit
+# own model (bld_recipes.build_smithy), see docs/sprite-buildings.md
 size = 2
-flag = 0.8
-parts = [{ source = "village", model = "Buildings/FBX/Blacksmith.fbx" }]
+recipe = "smithy"
+tile_m = 2.15
+fill = 0.94
+max_overhang = 0.8
 
 [building.stable]
-max_overhang = 0.55   # tiles above the footprint: heights are squashed to fit
+# own model (bld_recipes.build_stable), see docs/sprite-buildings.md
 size = 3
-flag = 0.8
-parts = [{ source = "village", model = "Buildings/FBX/Stable.fbx" }]
+recipe = "stable"
+tile_m = 2.15
+fill = 0.94
+max_overhang = 0.7
 
 [building.watchtower]
-max_overhang = 1.9   # tiles above the footprint: heights are squashed to fit
+# own model (bld_recipes.build_tower), see docs/sprite-buildings.md
 size = 2
-flag = 0.8
-parts = [{ source = "village", model = "Buildings/FBX/Bell_Tower.fbx" }]
+recipe = "watchtower"
+tile_m = 2.15
+fill = 0.94
+max_overhang = 1.9
 
 [building.townhall]
-max_overhang = 0.9   # tiles above the footprint: heights are squashed to fit
+# own model (bld_recipes.build_townhall)
 size = 3
-flag = 1.0
-parts = [{ source = "village", model = "Buildings/FBX/Inn.fbx" }]
+recipe = "townhall"
+tile_m = 2.15
+fill = 0.94
+max_overhang = 0.9
 
 [building.mill]
-max_overhang = 1.1   # tiles above the footprint: heights are squashed to fit
+# own model (bld_recipes.build_mill), see docs/sprite-buildings.md
 size = 2
-flag = 0.8
-# the client draws turning sails at the hub (art.rs MILL_HUB): hide the pack's blades
-parts = [{ source = "village", model = "Buildings/FBX/Mill.fbx", hide = ["Blades"], hub_mesh = "Blades" }]
+recipe = "mill"
+tile_m = 2.15
+fill = 0.94
+max_overhang = 1.1
 
 [building.barracks]
-max_overhang = 0.7   # tiles above the footprint: heights are squashed to fit
+# own model (bld_recipes.build_barracks)
 size = 3
-flag = 0.9
-parts = [
-  { source = "village", model = "Buildings/FBX/House_2.fbx", rot = [0, 0, -90] },
-]
+recipe = "barracks"
+tile_m = 2.15
+fill = 0.94
+max_overhang = 0.7
 
 [building.siegeworkshop]
-max_overhang = 0.6   # tiles above the footprint: heights are squashed to fit
+# own model (bld_recipes.build_siegeworkshop), see docs/sprite-buildings.md
 size = 3
-flag = 0.9
-ground = { size = [3.0, 3.0], color = [0.36, 0.28, 0.2] }
-parts = [
-  { source = "village", model = "Props/FBX/Gazebo.fbx", scale = 1.0, loc = [-0.5, 0.4, 0.05] },
-  { source = "village", model = "Props/FBX/Cart.fbx", loc = [0.9, -0.7, 0.05], rot = [0, 0, 30] },
-  { source = "village", model = "Props/FBX/Crate.fbx", loc = [-1.1, -0.9, 0.05] },
-  { source = "village", model = "Props/FBX/Barrel.fbx", loc = [0.2, -1.1, 0.05] },
-  { source = "village", model = "Props/FBX/Crate.fbx", loc = [-0.8, -1.15, 0.05], rot = [0, 0, 25] },
-  { source = "village", model = "Props/FBX/Hay.fbx", loc = [1.2, 0.9, 0.05] },
-  { source = "village", model = "Props/FBX/Sawmill_saw.fbx", loc = [-1.15, 0.0, 0.05], rot = [0, 0, 90] },
-]
+recipe = "siegeworkshop"
+tile_m = 2.15
+fill = 0.94
+max_overhang = 0.7
 
 [building.miningcamp]
-max_overhang = 0.5   # tiles above the footprint: heights are squashed to fit
+# own model (bld_recipes.build_miningcamp), see docs/sprite-buildings.md
 size = 2
-flag = 0.7
-ground = { size = [2.0, 2.0], color = [0.36, 0.28, 0.2] }
-parts = [
-  { source = "village", model = "Props/FBX/Rock_1.fbx", scale = 1.1, loc = [-0.4, 0.3, 0.03] },
-  { source = "village", model = "Props/FBX/Rock_2.fbx", scale = 0.9, loc = [0.5, 0.45, 0.03], rot = [0, 0, 60] },
-  { source = "village", model = "Props/FBX/Rock_3.fbx", scale = 0.7, loc = [0.0, -0.1, 0.03] },
-  { source = "village", model = "Props/FBX/Cart.fbx", scale = 0.8, loc = [0.35, -0.55, 0.03], rot = [0, 0, -25] },
-  { source = "village", model = "Props/FBX/Crate.fbx", loc = [-0.55, -0.55, 0.03] },
-]
+recipe = "miningcamp"
+tile_m = 2.15
+fill = 0.94
+max_overhang = 0.6
 
 [building.farm]
+# own model (bld_recipes.build_farm), see docs/sprite-buildings.md
 size = 2
-ground = { size = [2.4, 2.4], color = [0.33, 0.22, 0.12] }
-parts = [
-  { source = "crops", model = "FBX/Wheat_4.fbx", scale = 0.38, grid = [11, 11, 0.21, 0.21], loc = [0, 0, 0.05] },
-]
+recipe = "farm"
+tile_m = 2.15
+fill = 0.94
+max_overhang = 0.2
 
 
 # Scaffolding shown while a building is under construction (one per footprint

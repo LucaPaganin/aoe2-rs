@@ -7,6 +7,10 @@ prompts: [`sprites.md`](sprites.md).
 > **2026-12-16:** every sheet and building image below was replaced by 3D
 > renders made with `tools/blender/build.py` ([`sprite-pipeline.md`](sprite-pipeline.md)).
 > The notes in the table describe the superseded Gemini art.
+>
+> **2026-12-18:** all building images except the Wall are now our own Blender
+> models from primitives ([`sprite-buildings.md`](sprite-buildings.md), recipes in
+> `tools/blender/bld_recipes.py`); the House was the first ([`sprite-house.md`](sprite-house.md)).
 
 Legend: ✅ in the game (`assets/units/`, listed in `client/src/sheets.rs`) ·
 🎨 raw art ready (the old `assets/raw/` is gone from the tree, see `sprites.md`) · ⬜ to generate.
@@ -39,7 +43,7 @@ with `import_sheet --building SIZE`, see `sprites.md`.
 | House          | ✅ | |
 | Barracks       | ✅ | |
 | Lumber Camp    | ✅ | |
-| Mill           | ✅ | Without the sails: the client draws them rotating. |
+| Mill           | ✅ | Without the sails: the client draws them rotating at `MILL_HUB` (art.rs), printed by the render. |
 | Mining Camp    | ✅ | |
 | Smithy         | ✅ | |
 | Stable         | ✅ | |
