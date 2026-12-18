@@ -41,6 +41,12 @@ def place_parts(m, spec, srcdir_of):
         parts = recipes.build_house(spec["size"], spec)
         spec["_first"] = [parts[0]]
         return parts, parts
+    if spec.get("recipe"):
+        import bld_recipes
+
+        parts = bld_recipes.RECIPES[spec["recipe"]](spec["size"], spec)
+        spec["_first"] = [parts[0]]
+        return parts, parts
     for p in spec.get("parts", []):
         sdir = srcdir_of(m, p["source"])
         tex = os.path.join(sdir, p["textures"]) if "textures" in p else None

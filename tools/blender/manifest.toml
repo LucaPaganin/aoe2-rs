@@ -232,10 +232,12 @@ wall_h = 1.9
 rise = 0.85
 
 [building.lumbercamp]
-max_overhang = 0.5   # tiles above the footprint: heights are squashed to fit
+# own model (bld_recipes.build_lumbercamp), see docs/sprite-buildings.md
 size = 2
-flag = 0.8
-parts = [{ source = "village", model = "Buildings/FBX/Sawmill.fbx" }]
+recipe = "lumbercamp"
+tile_m = 2.15
+fill = 0.94
+max_overhang = 0.6
 
 [building.smithy]
 max_overhang = 0.55   # tiles above the footprint: heights are squashed to fit
@@ -256,10 +258,12 @@ flag = 0.8
 parts = [{ source = "village", model = "Buildings/FBX/Bell_Tower.fbx" }]
 
 [building.townhall]
-max_overhang = 0.9   # tiles above the footprint: heights are squashed to fit
+# own model (bld_recipes.build_townhall)
 size = 3
-flag = 1.0
-parts = [{ source = "village", model = "Buildings/FBX/Inn.fbx" }]
+recipe = "townhall"
+tile_m = 2.15
+fill = 0.94
+max_overhang = 0.9
 
 [building.mill]
 max_overhang = 1.1   # tiles above the footprint: heights are squashed to fit
@@ -269,12 +273,12 @@ flag = 0.8
 parts = [{ source = "village", model = "Buildings/FBX/Mill.fbx", hide = ["Blades"], hub_mesh = "Blades" }]
 
 [building.barracks]
-max_overhang = 0.7   # tiles above the footprint: heights are squashed to fit
+# own model (bld_recipes.build_barracks)
 size = 3
-flag = 0.9
-parts = [
-  { source = "village", model = "Buildings/FBX/House_2.fbx", rot = [0, 0, -90] },
-]
+recipe = "barracks"
+tile_m = 2.15
+fill = 0.94
+max_overhang = 0.7
 
 [building.siegeworkshop]
 max_overhang = 0.6   # tiles above the footprint: heights are squashed to fit
