@@ -124,6 +124,11 @@ pub fn joust() -> World {
         world.spawn_unit(0, kind, Vec2::new(6.0, y));
         world.spawn_unit(1, kind, Vec2::new(13.0, y + 0.4));
     }
+    // two rams against a house, to see the swing and the collapse
+    for y in [14.0f32, 16.5] {
+        world.spawn_unit(0, UnitKind::Ram, Vec2::new(6.0, y));
+    }
+    let _ = world.spawn_building(1, BuildingKind::House, TilePos::new(14, 14), true);
     world
 }
 

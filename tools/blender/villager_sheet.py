@@ -6,7 +6,8 @@
     python tools/blender/villager_sheet.py --export-footman DIR ASSETS_DIR     (soldier walk, attack, death strips)
     python tools/blender/villager_sheet.py --export-pikeman DIR ASSETS_DIR     (pikeman walk, attack, death strips)
     python tools/blender/villager_sheet.py --export-archer DIR ASSETS_DIR      (archer walk, shot, death strips)
-    python tools/blender/villager_sheet.py --export-rider DIR ASSETS_DIR [UNIT] (knight or scout walk, attack strips, 256 px cells)
+    python tools/blender/villager_sheet.py --export-ram DIR ASSETS_DIR          (ram walk, attack, idle, death strips, 320 px cells)
+    python tools/blender/villager_sheet.py --export-rider DIR ASSETS_DIR [UNIT] (knight or scout walk, attack, idle, death strips, 256 px cells)
 """
 
 import glob
@@ -69,7 +70,8 @@ PIKEMAN_NAMES = {"walk": ("pikeman_{v}", ("s", "se", "e", "ne", "n")), "attack":
 ARCHER_NAMES = {"walk": ("archer_{v}", ("s", "se", "e", "ne", "n")), "shoot": ("archer_attack_{v}", ("s", "se", "e", "ne", "n")), "death": ("archer_death_{v}", ("e",))}
 
 
-RIDER_NAMES = {"walk": ("{unit}_{v}", ("s", "se", "e", "ne", "n")), "attack": ("{unit}_attack_{v}", ("s", "se", "e", "ne", "n"))}
+RAM_NAMES = {"walk": ("ram_{v}", ("s", "se", "e", "ne", "n")), "attack": ("ram_attack_{v}", ("s", "se", "e", "ne", "n")), "death": ("ram_death_{v}", ("e",))}
+RIDER_NAMES = {"walk": ("{unit}_{v}", ("s", "se", "e", "ne", "n")), "attack": ("{unit}_attack_{v}", ("s", "se", "e", "ne", "n")), "idle": ("{unit}_idle_{v}", ("s", "se", "e", "ne", "n")), "death": ("{unit}_death_{v}", ("e",))}
 
 
 def export_footman(d, outdir, names=FOOTMAN_NAMES, cell=160, unit=""):
@@ -104,6 +106,8 @@ if __name__ == "__main__":
         export_footman(out, sys.argv[3], PIKEMAN_NAMES)
     elif d == "--export-archer":
         export_footman(out, sys.argv[3], ARCHER_NAMES)
+    elif d == "--export-ram":
+        export_footman(out, sys.argv[3], RAM_NAMES, 320)
     elif d == "--export-rider":
         export_footman(out, sys.argv[3], RIDER_NAMES, 256, sys.argv[4] if len(sys.argv) > 4 else "rider")
     elif d == "--export":

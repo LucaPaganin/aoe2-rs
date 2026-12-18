@@ -688,6 +688,8 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
         },
         Order::Build { .. } if !anim.moving => Some(WorkKind::Build),
         Order::Attack { .. } if !anim.moving => Some(WorkKind::Attack),
+        // Standing still: units with an idle strip (the riders) breathe and move the head
+        _ if !anim.moving && e.carrying.is_none() => Some(WorkKind::Idle),
         _ => None,
     };
     // A strike strip follows the attack cooldown (blow at 1, ready again at 0);
@@ -695,6 +697,9 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
     let work_phase = if work_kind == Some(WorkKind::Attack) {
         let ready = (e.cooldown / k.stats().cooldown).clamp(0.0, 1.0);
         (1.0 - ready).min(0.999)
+    } else if work_kind == Some(WorkKind::Idle) {
+        // slow: one breath every 2.6 s, out of step between units
+        (time / 2.6 + e.id.0 as f32 * 0.37).rem_euclid(1.0)
     } else {
         anim.work_phase(e.id)
     };

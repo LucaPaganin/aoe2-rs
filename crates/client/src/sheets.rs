@@ -665,6 +665,8 @@ pub enum WorkKind {
     Attack,
     /// Fall and lie still (east view only; corpses are drawn from the side).
     Death,
+    /// Standing still: a slow loop (breathing, head and tail of the horse) for units that have one.
+    Idle,
 }
 
 /// Work strips (`tools/blender`, `[unit.*.actions.*]`): kind, work, view.
@@ -837,6 +839,114 @@ pub const WORK_SHEETS: &[(UnitKind, WorkKind, View, &[u8])] = &[
         WorkKind::Attack,
         View::N,
         include_bytes!("../../../assets/units/scout_attack_n.png"),
+    ),
+    (
+        UnitKind::Rider,
+        WorkKind::Idle,
+        View::S,
+        include_bytes!("../../../assets/units/rider_idle_s.png"),
+    ),
+    (
+        UnitKind::Rider,
+        WorkKind::Idle,
+        View::SE,
+        include_bytes!("../../../assets/units/rider_idle_se.png"),
+    ),
+    (
+        UnitKind::Rider,
+        WorkKind::Idle,
+        View::E,
+        include_bytes!("../../../assets/units/rider_idle_e.png"),
+    ),
+    (
+        UnitKind::Rider,
+        WorkKind::Idle,
+        View::NE,
+        include_bytes!("../../../assets/units/rider_idle_ne.png"),
+    ),
+    (
+        UnitKind::Rider,
+        WorkKind::Idle,
+        View::N,
+        include_bytes!("../../../assets/units/rider_idle_n.png"),
+    ),
+    (
+        UnitKind::Rider,
+        WorkKind::Death,
+        View::E,
+        include_bytes!("../../../assets/units/rider_death_e.png"),
+    ),
+    (
+        UnitKind::Scout,
+        WorkKind::Idle,
+        View::S,
+        include_bytes!("../../../assets/units/scout_idle_s.png"),
+    ),
+    (
+        UnitKind::Scout,
+        WorkKind::Idle,
+        View::SE,
+        include_bytes!("../../../assets/units/scout_idle_se.png"),
+    ),
+    (
+        UnitKind::Scout,
+        WorkKind::Idle,
+        View::E,
+        include_bytes!("../../../assets/units/scout_idle_e.png"),
+    ),
+    (
+        UnitKind::Scout,
+        WorkKind::Idle,
+        View::NE,
+        include_bytes!("../../../assets/units/scout_idle_ne.png"),
+    ),
+    (
+        UnitKind::Scout,
+        WorkKind::Idle,
+        View::N,
+        include_bytes!("../../../assets/units/scout_idle_n.png"),
+    ),
+    (
+        UnitKind::Scout,
+        WorkKind::Death,
+        View::E,
+        include_bytes!("../../../assets/units/scout_death_e.png"),
+    ),
+    (
+        UnitKind::Ram,
+        WorkKind::Attack,
+        View::S,
+        include_bytes!("../../../assets/units/ram_attack_s.png"),
+    ),
+    (
+        UnitKind::Ram,
+        WorkKind::Attack,
+        View::SE,
+        include_bytes!("../../../assets/units/ram_attack_se.png"),
+    ),
+    (
+        UnitKind::Ram,
+        WorkKind::Attack,
+        View::E,
+        include_bytes!("../../../assets/units/ram_attack_e.png"),
+    ),
+    (
+        UnitKind::Ram,
+        WorkKind::Attack,
+        View::NE,
+        include_bytes!("../../../assets/units/ram_attack_ne.png"),
+    ),
+    (
+        UnitKind::Ram,
+        WorkKind::Attack,
+        View::N,
+        include_bytes!("../../../assets/units/ram_attack_n.png"),
+    ),
+    (
+        UnitKind::Ram,
+        WorkKind::Death,
+        View::E,
+        include_bytes!("../../../assets/units/ram_death_e.png"),
     ),
     (
         UnitKind::Worker,
