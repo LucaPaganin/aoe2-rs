@@ -221,10 +221,15 @@ height = 4.4
 # size in tiles; parts are placed in model units (the pieces' own scale).
 
 [building.house]
-max_overhang = 0.6   # tiles above the footprint: heights are squashed to fit
+# own model (recipes.build_house): timber cottage, team-colour roof, see docs/sprite-house.md
 size = 2
-flag = 0.8
-parts = [{ source = "village", model = "Buildings/FBX/House_1.fbx" }]
+recipe = "house"
+tile_m = 2.15
+fill = 0.94
+max_overhang = 0.9   # tiles above the footprint; heights are squashed to fit
+body = [3.2, 2.3]    # walls, metres (gable width east-west, depth south-north)
+wall_h = 1.9
+rise = 0.85
 
 [building.lumbercamp]
 max_overhang = 0.5   # tiles above the footprint: heights are squashed to fit
