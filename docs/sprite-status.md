@@ -21,7 +21,7 @@ West views (SW, W, NW) are mirrors and are never generated.
 | Archer  | ✅ | ✅ | ✅ | ✅ | ✅ | Now the 3D archer (`tools/blender/archer.py`, docs/sprite-archer.md): walk (bow carried), shot (8 frames, frame 0 = release, last = full draw) and death strips replace the Gemini sheet. |
 | Rider   | ✅ | ✅ | ✅ | ✅ | ✅ | Now the 3D knight (`tools/blender/rider.py`, docs/sprite-rider.md): CC0 body on a CC0 horse, walk (gallop, 4 frames) and attack (lance thrust, 8 frames, frame 0 = blow), idle (6 frames, horse breathing), death (6 frames, E only: horse collapses, rider thrown), 256 px cell. |
 | Scout   | ✅ | ✅ | ✅ | ✅ | ✅ | 3D (`rider.py --unit scout`, docs/sprite-rider.md): lighter horse, hood, javelin; walk 4 frames, attack 8, idle 6, death 6 (E only). |
-| Ram     | ✅ | ✅ | ✅ | ✅ | ✅ | 224 px cell, figure 125 px. NE and N took three tries (the model keeps drawing the iron head towards the camera): N is a rear view and NE is a mirrored rear three-quarter view, each using frame 1 repeated four times in the raw strip because the generated frames did not match (the ram has no steps; wheels roll in the client). |
+| Ram     | ✅ | ✅ | ✅ | ✅ | ✅ | 3D, own model (`tools/blender/ram.py`, docs/sprite-ram.md): walk (wheels, 4 frames), attack (log pendulum, 6 frames, frame 0 = blow), death (collapse, 6 frames, E only), 320 px cell. No idle strip: the standing ram shows its walk frame 0. |
 
 Order of work for a unit: generate S from its sketch (`assets/sketches/`),
 then SE, E, NE, N from that S sheet.
