@@ -6,6 +6,7 @@
     python tools/blender/villager_sheet.py --export-footman DIR ASSETS_DIR     (soldier walk, attack, death strips)
     python tools/blender/villager_sheet.py --export-pikeman DIR ASSETS_DIR     (pikeman walk, attack, death strips)
     python tools/blender/villager_sheet.py --export-archer DIR ASSETS_DIR      (archer walk, shot, death strips)
+    python tools/blender/villager_sheet.py --export-rider DIR ASSETS_DIR [UNIT] (knight or scout walk, attack strips, 256 px cells)
 """
 
 import glob
@@ -68,14 +69,17 @@ PIKEMAN_NAMES = {"walk": ("pikeman_{v}", ("s", "se", "e", "ne", "n")), "attack":
 ARCHER_NAMES = {"walk": ("archer_{v}", ("s", "se", "e", "ne", "n")), "shoot": ("archer_attack_{v}", ("s", "se", "e", "ne", "n")), "death": ("archer_death_{v}", ("e",))}
 
 
-def export_footman(d, outdir, names=FOOTMAN_NAMES):
+RIDER_NAMES = {"walk": ("{unit}_{v}", ("s", "se", "e", "ne", "n")), "attack": ("{unit}_attack_{v}", ("s", "se", "e", "ne", "n"))}
+
+
+def export_footman(d, outdir, names=FOOTMAN_NAMES, cell=160, unit=""):
     for anim, (name, views) in names.items():
         for v in views:
             fr = row(d, f"{anim}:{v}")
-            strip = Image.new("RGBA", (160 * len(fr), 160), (0, 0, 0, 0))
+            strip = Image.new("RGBA", (cell * len(fr), cell), (0, 0, 0, 0))
             for i, t in enumerate(fr):
-                strip.paste(t, (i * 160, 0))
-            strip.save(os.path.join(outdir, name.format(v=v) + ".png"), optimize=True)
+                strip.paste(t, (i * cell, 0))
+            strip.save(os.path.join(outdir, name.format(v=v, unit=unit) + ".png"), optimize=True)
 
 
 def export(d, outdir, prefix="worker"):
@@ -100,6 +104,8 @@ if __name__ == "__main__":
         export_footman(out, sys.argv[3], PIKEMAN_NAMES)
     elif d == "--export-archer":
         export_footman(out, sys.argv[3], ARCHER_NAMES)
+    elif d == "--export-rider":
+        export_footman(out, sys.argv[3], RIDER_NAMES, 256, sys.argv[4] if len(sys.argv) > 4 else "rider")
     elif d == "--export":
         export(out, sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else "worker")
     elif sys.argv[3] == "--game":

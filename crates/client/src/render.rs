@@ -414,12 +414,18 @@ fn draw_entities(game: &Game) -> usize {
         }
         let selected = game.selection.contains(&e.id);
         match e.kind {
-            EntityKind::Unit(_) => {
+            EntityKind::Unit(k) => {
                 if selected || e.hp < e.max_hp {
                     let p = cam.to_screen(draw_pos(game, e));
+                    // riders sit above the horse: the bar goes over the rider's head, not on it
+                    let up = if matches!(k, UnitKind::Rider | UnitKind::Scout) {
+                        0.98
+                    } else {
+                        0.72
+                    };
                     bar(
                         p.x - t * 0.25,
-                        p.y - t * 0.72,
+                        p.y - t * up,
                         t * 0.5,
                         e.hp / e.max_hp,
                         hp_color(e.hp / e.max_hp),
@@ -763,8 +769,7 @@ fn draw_unit(game: &Game, e: &Entity, k: UnitKind) {
     let anchor = WPos::new(pos.x + lunge * dir, pos.y + 0.12 + bob);
     let flash = anim.flash / 0.18;
     let tint = Color::new(1.0, 1.0 - 0.55 * flash, 1.0 - 0.55 * flash, 1.0);
-    // The scout borrows the rider's art for now (see `Art::art_kind`), smaller.
-    let size = if k == UnitKind::Scout { 0.85 } else { 1.0 };
+    let size = 1.0;
     draw_sprite_xf(
         game,
         sprite,
