@@ -66,4 +66,7 @@ cargo run --release -p realms-client -- 1 --scene joust --zoom 3     # two lines
 7. The thrust lands on frame 0 and the strip is played over the attack cooldown (`WorkKind::Attack`, like the pikeman).
 8. Elbows tucked: of all pole angles that reach the grip, the elbow closest to 0.27 m from the body's centre line wins (`ELBOW_OUT`), so the arms do not flare out. Horse face: eyes and blaze visible in the south view.
 9. Atlas: the units with a big cell (rider, scout, ram) live on their own third page (`art.rs::big_cell_kind`):
-   units page 59.1 %, big units page 34.7 % (knight 20.4 % with the old ram, scout 14.3 %), test limit 85 % each.
+   units page 59.1 %, big units page 52.3 % (with idle and death for both riders), test limit 85 % each.
+10. Every unit ships with all its animations (Luca's rule): walk, attack, **idle** and **death**.
+    - Idle: 6 frames of the horse's own Idle clip (breathing, head, tail), rider seated with the lance carried; played slowly (one loop per 2.6 s, `WorkKind::Idle`, render.rs) whenever the unit stands still with no order.
+    - Death: 6 frames, east view only (`rider.py` mode `fall`): the horse plays its Death clip (rears and collapses on its left), the rider is thrown out of the saddle to the right and lands on his back beside it, the lance drops flat. One rigid move of the whole rider (armature object + IK targets), constants `FALL_*` at the top of `rider.py`; never below the ground (`low < 0.02` push). Reins are hidden once he leaves the saddle. Wired through `WorkKind::Death` like the footman's corpse strip.

@@ -33,6 +33,10 @@ HORSE_SCALE = {"knight": 0.31, "scout": 0.285}  # the scout's horse is a little 
 ANIMS = {
     "walk": ("Armature.001|Armature|Run", 4, True, {"mode": "carry"}),
     "attack": ("Armature.001|Armature|Idle", 8, False, {"mode": "thrust", "freeze": True}),
+    # standing: the horse's own breathing/head clip, the rider sits upright with the lance carried
+    "idle": ("Armature.001|Armature|Idle", 6, True, {"mode": "carry"}),
+    # dying: the horse collapses (its Death clip), the rider is thrown out of the saddle to the horse's right
+    "death": ("Armature.001|Armature|Death", 6, False, {"mode": "carry", "fall": True, "dirs": ["e"]}),
 }
 
 COATS = {"knight": (0.45, 0.24, 0.12), "scout": (0.62, 0.45, 0.26)}  # chestnut, dun
@@ -44,6 +48,8 @@ SEAT_UP = 0.02  # pelvis above the horse's back (m)
 SEAT_Y = 0.0  # pelvis behind (+) / ahead (-) of the back bone (m)
 FOOT = (0.50, 0.02, -0.60)  # stirrup relative to the pelvis, right foot sign handled below
 LEAN = 11.0  # per spine bone: puts the shoulders over the pelvis (measured: 'trunk tilt' in report.txt)
+FALL_T0, FALL_LEN, FALL_SIDE, FALL_FWD, FALL_HOP, FALL_REST_Z, FALL_YAW, FALL_ROLL = 0.10, 0.70, 1.80, -0.10, 0.35, 0.25, 0.0, 15.0
+FALL_PITCH = 90.0
 ELBOW_OUT = 0.27  # wanted distance of each elbow from the body's centre line (m): tucked, not flared, not inside the chest
 NOD = 0.0   # extra forward nod of neck and head, degrees each  # spine lean per bone, degrees
 
@@ -356,7 +362,7 @@ def main(argv):
             harm.animation_data.action_slot = act.slots[0]
         f0, f1 = act.frame_range
         span = f1 - f0 + (1 if loop else 0)
-        for d in dirs:
+        for d in (opts["dirs"] if "dirs" in opts else dirs):
             psi = math.radians(DIRS[d])
             R3 = Matrix.Rotation(psi, 3, "Z")
             side_axis[0] = R3 @ Vector((1, 0, 0))
@@ -364,7 +370,9 @@ def main(argv):
             for i in range(nfr):
                 if frames_only is not None and i not in frames_only:
                     continue
-                f = f0 if opts.get("freeze") else f0 + span * i / nfr
+                fall = opts.get("fall", False)
+                tt = i / (nfr - 1)
+                f = f0 if opts.get("freeze") else f0 + (span * tt if fall else span * i / nfr)
                 harm.rotation_euler = Euler((0, 0, psi))
                 harm.scale = (K, K, K)
                 slide = 0.70 if mode == "thrust" else 0.0  # the thrust reaches far: shift the group back inside the cell
@@ -422,6 +430,36 @@ def main(argv):
                 fwd = R3 @ Vector((0, -1, 0))
                 trunk = pb_world("neck_01").translation - pel
                 tilt.append((anim, math.degrees(math.atan2(trunk.dot(fwd), trunk.z))))
+                fall_s = 0.0
+                if fall:
+                    # thrown out of the saddle to the horse's right: one rigid move of the whole rider (armature
+                    # object, IK targets, lance) that rolls him on his side, drops him to the ground and turns him
+                    # a little, with a small hop on the way
+                    x_ = min(max((tt - FALL_T0) / FALL_LEN, 0.0), 1.0)
+                    fall_s = x_ * x_ * (3 - 2 * x_)
+                    right_v = R3 @ Vector((-1, 0, 0))
+                    fwd_v = R3 @ Vector((0, -1, 0))
+                    delta = right_v * (FALL_SIDE * fall_s) + fwd_v * (FALL_FWD * fall_s) + Vector((0, 0, FALL_HOP * math.sin(math.pi * fall_s) - (pel.z - FALL_REST_Z) * fall_s))
+                    M = Matrix.Translation(pel + delta) @ Matrix.Rotation(math.radians(FALL_YAW) * fall_s, 4, "Z") @ Matrix.Rotation(math.radians(FALL_ROLL) * fall_s, 4, fwd_v) @ Matrix.Rotation(math.radians(FALL_PITCH) * fall_s, 4, right_v) @ Matrix.Translation(-pel)
+                    arm.matrix_world = M @ arm.matrix_world
+                    for _k, (_c, tg_, _b) in iks.items():
+                        tg_.matrix_world = M @ tg_.matrix_world
+                    bpy.context.view_layer.update()
+                    # never below the ground
+                    evb0 = body.evaluated_get(bpy.context.evaluated_depsgraph_get())
+                    low = min((body.matrix_world @ v.co).z for v in evb0.data.vertices)
+                    if low < 0.02:
+                        arm.location.z += 0.02 - low
+                        for _k, (_c, tg_, _b) in iks.items():
+                            tg_.location.z += 0.02 - low
+                        bpy.context.view_layer.update()
+                        M = Matrix.Translation((0, 0, 0.02 - low)) @ M
+                    g_r = M @ g_r
+                    axis_r = (M.to_3x3() @ axis_r).normalized()
+                    # the dropped lance lies down: its pitch fades to the ground
+                    flat = Vector((axis_r.x, axis_r.y, 0.0)).normalized() if abs(axis_r.z) < 0.99 else axis_r
+                    axis_r = (axis_r * (1 - fall_s) + flat * fall_s).normalized()
+                    g_r.z = max(g_r.z, 0.06) if fall_s > 0.5 else g_r.z
                 # the lance keeps its own direction; only the hand's fist may flip (it has no direction)
                 lz = axis_r.normalized()
                 ly = (up - lz * up.dot(lz)).normalized()
@@ -434,6 +472,7 @@ def main(argv):
                 bpy.data.meshes.remove(me)
                 reins = V.mesh_from("reins", rein(hl_pos, bit + R3 @ Vector((0.05, 0.0, 0.0))) + rein(hl_pos + R3 @ Vector((0.02, 0, 0)), bit + R3 @ Vector((-0.05, 0.0, 0.0))))
                 reins.data.materials.append(toon)
+                reins.hide_render = fall_s > 0.05
                 helmet.matrix_world = pb_world("Head") @ rest_offset("Head", Matrix.Identity(4))
                 belt.matrix_world = pb_world("pelvis") @ rest_offset("pelvis", Matrix.Identity(4))
                 bpy.context.view_layer.update()
@@ -460,7 +499,7 @@ def main(argv):
                 objs = [body, helmet, belt, lance, saddle, reins, hm, eyes]
                 helmet.hide_render = bool(os.environ.get('RIDER_HIDE_HELMET'))
                 for o_ in (body, helmet, belt, lance, saddle, reins, eyes):
-                    o_.hide_render = bool(os.environ.get('RIDER_HORSE_ONLY'))
+                    o_.hide_render = bool(os.environ.get('RIDER_HORSE_ONLY')) or (o_ is reins and fall_s > 0.05)
                 V.set_mask(objs, 0, toon, mask)
                 sc.render.filepath = f"{out}/_raw.png"
                 bpy.ops.render.render(write_still=True)
